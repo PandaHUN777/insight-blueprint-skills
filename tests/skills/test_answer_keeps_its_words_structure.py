@@ -18,13 +18,14 @@ from pathlib import Path
 
 import pytest
 
-from skills._shared import tree_read
+from skills._shared import tree_io
 from skills._shared.tree_changes import AnswerChange, ChangeKind, UncitedBelow
 from skills._shared.tree_words import CHANGE_WORDS
 from tests.skills._auto import round_item
-from tests.skills._markdown import section, table_row, unwrap
+from tests.skills._markdown import table_row, unwrap
+from tests.skills._reflection import reflection_section
 from tests.skills.test_next_candidate_structure import _library
-from tests.skills.test_theme_reflection_structure import _skill, _step
+from tests.skills.test_theme_reflection_structure import _step
 
 OFFER = "#### Before writing: results no answer above rests on"
 NOT_YET = "まだ答えに入れていない分析結果"
@@ -36,7 +37,7 @@ def _drafts() -> str:
 
 
 def _offer() -> str:
-    return section(_skill(), OFFER)
+    return reflection_section(OFFER)
 
 
 class TestAStatementWhoseMeaningStaysIsSentAsItWas:
@@ -115,7 +116,7 @@ class TestResultsNoAnswerAboveRestsOnAreAskedBeforeTheAnswersAreWritten:
     """US-3 AC 4, second half."""
 
     def test_the_question_is_asked_before_the_first_answer_is_sent(self) -> None:
-        write = section(_skill(), "### Step T3: ")
+        write = reflection_section("### Step T3: ")
         assert OFFER in write
         assert write.index(OFFER) < write.index("| tree_io answer")
 
@@ -139,21 +140,24 @@ class TestResultsNoAnswerAboveRestsOnAreAskedBeforeTheAnswersAreWritten:
             r"(?i)`contradicts` event[^.]*is cited[^.]*not offered", unwrap(_offer())
         )
 
-    def test_the_two_kinds_are_shown_apart_in_the_analysts_words(self) -> None:
-        offer = _offer()
-        assert NOT_YET in offer
-        assert DROPPED in offer
+    def test_a_result_the_draft_dropped_is_shown_apart_in_the_analysts_words(
+        self,
+    ) -> None:
+        # The results never cited are split again, by the round that first listed
+        # them (Epic 36, test_view_and_recommendation_structure).
+        assert DROPPED in _offer()
 
     def test_the_analyst_decides_and_the_answer_is_written_either_way(self) -> None:
         offer = unwrap(_offer())
         assert re.search(r"(?i)the analyst decides", offer)
         assert re.search(r"(?i)written without them", offer)
 
-    def test_the_skill_never_cites_a_result_the_analyst_did_not_choose(
+    def test_the_skill_never_cites_a_result_the_analyst_did_not_confirm(
         self,
     ) -> None:
         assert re.search(
-            r"(?i)never cite a result the analyst did not choose", unwrap(_offer())
+            r"(?i)never cite a result from below that the analyst did not confirm",
+            unwrap(_offer()),
         )
 
     def test_a_heard_answer_is_shown_by_its_own_name(self) -> None:
@@ -165,14 +169,14 @@ class TestResultsNoAnswerAboveRestsOnAreAskedBeforeTheAnswersAreWritten:
         # Every Japanese run of the offer is text the analyst reads.
         shown = " ".join(re.findall(r"[぀-ヿ一-鿿「」、。（）]+", _offer()))
         assert (
-            "この中から、答えの根拠にする分析結果を選んでください。選ばなくても答えは書けます。"
+            "件を、上に並べた答えの根拠に足して、答えの文をこちらで書いてよいですか。"
             in shown
         )
         for inner in ("引用", "出来事", "下の論点"):
             assert inner not in shown
 
     def test_the_presentation_lists_both_kinds_the_analyst_left_out(self) -> None:
-        present = section(_skill(), "### Step T5: ")
+        present = reflection_section("### Step T5: ")
         assert f"── {NOT_YET} ──" in present
         assert f"── {DROPPED} ──" in present
 
@@ -217,7 +221,7 @@ class TestThePresentationReadsWhatChangedFromTheTree:
     ) -> None:
         insight = tmp_path / ".insight"
         _library(insight)
-        output = tree_read.changes("LIB", base_dir=insight)
+        output = tree_io.changes("LIB", base_dir=insight)
         present = _step("### Step T5: ")
         for key in ("answer_changes", "uncited_below"):
             assert f"`{key}`" in present
@@ -229,7 +233,7 @@ class TestThePresentationReadsWhatChangedFromTheTree:
 
     def test_each_kind_of_change_is_said_as_the_page_says_it(self) -> None:
         present = _step("### Step T5: ")
-        for kind in (ChangeKind.newly_cited, ChangeKind.dropped, ChangeKind.reworded):
+        for kind in (k for k in ChangeKind if k is not ChangeKind.unchanged):
             assert f"`{kind.value}` {CHANGE_WORDS[kind][0]}" in present
 
     def test_the_two_headings_split_on_whether_the_node_cited_it_before(
@@ -240,5 +244,5 @@ class TestThePresentationReadsWhatChangedFromTheTree:
         assert re.search(rf"otherwise[^.]*{DROPPED}", present)
 
     def test_the_reference_lists_the_changes_command(self) -> None:
-        reference = section(_skill(), "## tree_io / tree_check Reference")
+        reference = reflection_section("## tree_io / tree_check Reference")
         assert table_row(reference, "`tree_io changes --theme T`")[1]

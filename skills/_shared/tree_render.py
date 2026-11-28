@@ -71,6 +71,7 @@ from skills._shared.tree_render_parts import (
 from skills._shared.tree_render_stage import (
     STAGE_CSS,
     asks_section,
+    check_lines,
     stage_notes,
     stage_parts,
 )
@@ -124,6 +125,7 @@ _TREE_CSS = """.legend { background: var(--panel); border: 1px solid var(--line)
 .mark { color: var(--mark); font-weight: 700; margin-right: .6rem; }
 .statements { margin: .3rem 0; padding-left: 1.2rem; }
 .kind { font-weight: 700; }
+.view { font-weight: 700; color: var(--mark); }
 .notice { border: 1px solid var(--investigating); padding: .4rem .8rem; }
 .notes { margin: .3rem 0; padding-left: 1.2rem; }
 .design-note { scroll-margin-top: 4rem; }
@@ -537,6 +539,7 @@ def _design_card(context: Context, node: QuestionNode, design: DesignSummary) ->
             class_="meta",
         ),
         join(stage_notes(design)),
+        join(check_lines(design)),
         class_=f"branch form-{design.form.value}",
     )
 

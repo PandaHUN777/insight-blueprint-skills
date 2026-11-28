@@ -7,6 +7,104 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A statement of an answer can be the analyst's view, and `tree_io changes` tells which results
+  were listed the round before.** A statement passed to `tree_io answer` may carry
+  `"analyst_view": true`: it is stored word for word, cites at least one journal event and takes the
+  same tree check as any other. A tree saved without the mark reads as before. Each entry of
+  `uncited_below` in `tree_io changes` now has `shown_before`, derived from the answers the tree held
+  before its last round and never stored. `tree_io changes --with-answers` reads the answers about to
+  be written from stdin and gives the values of the tree as `tree_io answer` would leave it, writing
+  nothing ([ADR-0068](docs/adr/0068-an-answer-statement-may-be-the-analysts-view.md),
+  [ADR-0069](docs/adr/0069-evidence-is-recommended-and-results-shown-before-are-folded.md), #304).
+- **A check of the computation has a record, and the code looks at the metrics, the figures and the
+  cells.** `design_io check --id <design>` writes `.insight/designs/{id}_check.yaml`: one result per
+  subject (`agrees`, `differs` or `not_checkable`), who read the subjects a reader answers, and the
+  verdict and the design it checked. The command decides `metrics`, `figures` and `cells` itself from the design, the
+  verdict and the notebook, and takes the other subjects from stdin, with the `verdict_digest` of the verdict they were read against
+  (`design_io checked` gives it): a verdict written again in between is refused. A difference holds what differs
+  and the notebook cell it was read in. `design_io checked --id <design>` tells whether the check is
+  done for the verdict and the design as they are now: a verdict written again with other content, or a
+  design changed in a field the check reads (its status, title and referenced knowledge are not among
+  them), reads as not checked.
+  The pre-write hook refuses a hand write of the record. A notebook now writes each metric of the
+  design under its `target` as its name, and asks before adding a metric the design does not hold. A
+  verdict saved before keeps reading; a metric it names otherwise shows as a difference when its
+  design is checked
+  ([ADR-0070](docs/adr/0070-the-computation-is-checked-against-the-design-before-the-analyst-reads.md), #306).
+- **The analysis note, the tree page and the report show the check of the computation and the
+  analyst's view.** The status at the top of the analysis note says in one line how the check stands
+  and links its section, which sits with the appendix, just before the code: what was compared
+  with what, who compared them, and what the check does not look at (whether the numbers are right,
+  whether the design holds, how to read the results), then every subject, the differences first, each
+  linked to the cell of the code it was read in. The card of a design on the tree page says how its
+  check stands and lists each difference as the check wrote it. A statement that is the analyst's view
+  carries （分析者の見立て） on the page and in the report. The mark of a change on a card now follows
+  the table of changes, so an answer that only gained the mark of the view no longer reads as changed
+  ([ADR-0068](docs/adr/0068-an-answer-statement-may-be-the-analysts-view.md),
+  [ADR-0070](docs/adr/0070-the-computation-is-checked-against-the-design-before-the-analyst-reads.md), #309).
+
+### Changed
+
+- **The check of the computation is done before the analyst reads, and a difference is asked about
+  first.** `/analysis-reflection {design_id}` reads `design_io checked` before it shows 読むもの, and
+  when a verdict has no check of it, has the computation checked first: a check agent that did not
+  write the notebook reads the population, grain, denominator, extraction, what a result is compared
+  against and the criterion, and the session records the reply with `design_io check`. A host that
+  cannot start a subagent reads in the same session and the record says so. The check asks the analyst
+  nothing. A round of several nodes of `/analysis-auto` starts the check of each analysis as it comes
+  back and holds nothing else for it. With no difference the summary says so in one line. With
+  differences, the first question on how the design ends opens with them, each as the record words
+  it, and asks whether to read as it is or to have it computed again as the design says; a recomputed
+  analysis is checked again before its ending is asked. Nothing is fixed unasked. Run on its own,
+  `/analysis-notebook` starts the check agent once the verdict is in the journal, and leaves the check
+  to `/analysis-reflection` on a host that cannot start one. An execution agent
+  now stops and asks before it adds a metric the design does not hold
+  ([ADR-0070](docs/adr/0070-the-computation-is-checked-against-the-design-before-the-analyst-reads.md),
+  [ADR-0071](docs/adr/0071-a-difference-is-shown-before-reading-and-the-review-of-a-result-is-narrowed.md), #307).
+- **The theme reflection asks the analyst's view of the 主題 first and recommends the evidence.** Before
+  the answer of the 主題 is written, `/analysis-reflection {theme_id}` asks how the results of the round
+  bear on it, in the analyst's words; the analyst may start from the agent's draft instead. The view is
+  written as a statement with the mark and is never reworded by the agent, in that round or a later one:
+  a violation of it is put to the analyst. The results no answer above rests on are then read from
+  `tree_io changes --with-answers`: the ones new in this round are split into recommended and not, each
+  recommended one with a line of reason, and the ones shown in an earlier round are a count the analyst
+  can open. An answer above rests on a result from below only after the analyst confirmed it
+  ([ADR-0068](docs/adr/0068-an-answer-statement-may-be-the-analysts-view.md),
+  [ADR-0069](docs/adr/0069-evidence-is-recommended-and-results-shown-before-are-folded.md), #305).
+- **The theme reflection asks about a sentence of an earlier answer that seems to say more than its
+  cites, instead of fixing it.** The question before the answers are written lists each such claim with
+  what its cited events say, and asks whether to keep, weaken or drop it. The agent changes none before
+  the reply, and a sentence the reply says nothing of is kept. A sentence of the analyst's view can be
+  listed, but only the analyst writes its weakened words
+  ([ADR-0069](docs/adr/0069-evidence-is-recommended-and-results-shown-before-are-folded.md), #308, #271).
+- **A review of the result reads what the check of the computation does not.** `/analysis-review`
+  Step 3b reads the value against its judgment, the figures, the guardrails, and the interpretation with
+  its confounders (another explanation, how far the result reaches). The line a notebook copied and the
+  order of its cells are left to the check, and the review reads the line itself while the check is
+  not done. `/analysis-reflection` Step 4 says so to the analyst, and suggests the
+  review on two grounds only: the design ends on a verdict, or the numbers are checked only by adding up
+  figures within the data. An analysis that added something the design does not have is no longer a
+  ground, since the check finds it
+  ([ADR-0071](docs/adr/0071-a-difference-is-shown-before-reading-and-the-review-of-a-result-is-narrowed.md), #310).
+- **`/analysis-auto` and `/analysis-reflection` keep their long parts in reference files.** The hand-over of
+  several nodes and the brief of an execution agent are in `skills/analysis-auto/references/`, and the theme
+  reflection is in `skills/analysis-reflection/references/`. The body says when to read each. The steps do
+  not change. (#303)
+
+### Fixed
+
+- **The hand-over steps of `/analysis-auto` name the theme when they rebuild the page.** Two steps
+  wrote `tree_io render --theme` with no theme id, which the command refuses (#311).
+
+### Upgrade note
+
+- **A tree with a statement marked as the analyst's view cannot be read by an earlier version of
+  the plugin.** v0.22.0 and earlier reject a statement that has `analyst_view`
+  ([ADR-0068](docs/adr/0068-an-answer-statement-may-be-the-analysts-view.md), #302). Update the plugin
+  in every project that reads the same `.insight` before a theme reflection writes the view.
+
 ## [0.22.0] - 2026-11-28
 
 ### Added

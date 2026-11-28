@@ -8,6 +8,7 @@ running the hook as a subprocess, the way Claude Code invokes it.
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 import subprocess
@@ -750,6 +751,41 @@ class TestHookSubprocessTree:
         assert result.returncode == 2
         assert "the answer of round 1 is history" in result.stderr
 
+    def test_a_write_that_marks_a_written_answer_as_the_analysts_view_is_blocked(
+        self, tmp_path: Path
+    ) -> None:
+        path = tree_path(tmp_path)
+        on_disk = tree_dict()
+        on_disk["nodes"].append(
+            {
+                "id": "LIB-Q02",
+                "question": "期限切れを数えられるか",
+                "parent_question_id": "LIB-Q01",
+                "contribution": "件数が変わる",
+                "answers": [
+                    {
+                        "round": 1,
+                        "root_revision": 1,
+                        "statements": [
+                            {
+                                "kind": "claim",
+                                "text": "取消を除いて比べられた",
+                                "cites": ["LIB-H01-E01"],
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+        path.write_text(dump_yaml(on_disk), encoding="utf-8")
+        marked = copy.deepcopy(on_disk)
+        marked["nodes"][-1]["answers"][0]["statements"][0]["analyst_view"] = True
+
+        result = run_hook(write_tool(path, marked))
+
+        assert result.returncode == 2
+        assert "the answer of round 1 is history" in result.stderr
+
     def test_malformed_yaml_is_blocked(self, tmp_path: Path) -> None:
         result = run_hook(
             {
@@ -767,3 +803,57 @@ class TestHookSubprocessTree:
     ) -> None:
         run = TestFailClosed()._run_main_with_broken_evaluate
         assert run(monkeypatch, str(tree_path(tmp_path))) == 2
+
+
+class TestHookKeepsTheRecordOfACheck:
+    """ADR-0070 6: the record of a check is written only by ``design_io check``."""
+
+    @staticmethod
+    def _path(tmp_path: Path) -> Path:
+        designs = tmp_path / ".insight" / "designs"
+        designs.mkdir(parents=True, exist_ok=True)
+        return designs / "FP-H01_check.yaml"
+
+    def test_the_record_is_a_guarded_file(self) -> None:
+        assert hook.is_guarded_file("/p/.insight/designs/FP-H01_check.yaml")
+        assert not hook.is_guarded_file("/p/.insight/notes/FP-H01_check.yaml")
+        assert not hook.is_guarded_file("/p/designs/FP-H01_check.yaml")
+
+    def test_writing_a_record_by_hand_is_blocked(self, tmp_path: Path) -> None:
+        result = run_hook(
+            {
+                "tool_name": "Write",
+                "tool_input": {
+                    "file_path": str(self._path(tmp_path)),
+                    "content": "design_id: FP-H01\nitems: []\n",
+                },
+            }
+        )
+        assert result.returncode == 2
+        assert "design_io check" in result.stderr
+
+    def test_editing_a_record_is_blocked(self, tmp_path: Path) -> None:
+        path = self._path(tmp_path)
+        path.write_text("design_id: FP-H01\nresult: differs\n", encoding="utf-8")
+        result = edit(path, "differs", "agrees")
+        assert result.returncode == 2
+        assert "design_io check" in result.stderr
+
+    def test_an_edit_that_changes_nothing_is_blocked_too(self, tmp_path: Path) -> None:
+        path = self._path(tmp_path)
+        path.write_text("design_id: FP-H01\n", encoding="utf-8")
+        assert edit(path, "FP-H01", "FP-H01").returncode == 2
+
+    def test_a_multi_edit_is_blocked(self, tmp_path: Path) -> None:
+        path = self._path(tmp_path)
+        path.write_text("design_id: FP-H01\nresult: differs\n", encoding="utf-8")
+        result = run_hook(
+            {
+                "tool_name": "MultiEdit",
+                "tool_input": {
+                    "file_path": str(path),
+                    "edits": [{"old_string": "differs", "new_string": "agrees"}],
+                },
+            }
+        )
+        assert result.returncode == 2

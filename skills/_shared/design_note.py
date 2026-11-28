@@ -16,9 +16,10 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from insight_blueprint.models.analysis_stage import AnalysisStage
+from insight_blueprint.models.check import CheckSubject
 from insight_blueprint.models.design import (
     AnalysisDesign,
     AnalysisIntent,
@@ -26,7 +27,17 @@ from insight_blueprint.models.design import (
     DesignStatus,
 )
 from skills._shared._html import BASE_CSS, Html, el, join, page, table
+from skills._shared.design_note_check import (
+    CHECK_HEADING,
+    CHECK_SUBJECT_WORDS,
+    NoteCheck,
+    cell_anchor,
+    check_anchor,
+    check_section,
+    check_summary,
+)
 from skills._shared.design_note_reviews import NoteReviewBatch, review_batch
+from skills._shared.notebook_files import CodeCell
 from skills._shared.verdict_table import (
     Fixed,
     Text,
@@ -89,15 +100,6 @@ class NoteFigure:
 
 
 @dataclass(frozen=True)
-class CodeCell:
-    """One cell of the notebook ``.py``; never the data-load cell."""
-
-    position: int  # 1-based place among the cells of the file
-    name: str  # the text after "# %%" on the cell's first line; may be empty
-    source: str  # as written, from the "# %%" line on
-
-
-@dataclass(frozen=True)
 class Conclusion:
     """What the records hold once a design reaches a terminal status.
 
@@ -135,6 +137,9 @@ class DesignNote:
     # tree_words says it, and tree_words reads this module's words, so the reader
     # of the files hands the line over instead of this module importing it.
     stage_line: str | None = None
+    # design_check.check_reading as read for this note; a note built by hand reads
+    # as one with no verdict, unless it is given one.
+    check: NoteCheck = field(default_factory=NoteCheck)
 
 
 NOTE_CSS = """
@@ -193,6 +198,9 @@ _SECTIONS = (
     ("results", "結果"),
     ("reviews", "レビュー"),
     ("conclusion", "結論"),
+    # The note keeps the order of a paper (method, results), so the check sits
+    # on the side of the appendix; its line in the status comes first (US-5 AC 4).
+    ("check", CHECK_HEADING),
     ("code", "分析コード"),
     ("lineage", "データ加工の履歴"),
     ("progress", "分析の経過"),
@@ -206,8 +214,12 @@ SECTION_WORDS = dict(_SECTIONS)
 # by (ADR-0063 2): what the design means to do, what it counts (ADR-0066 5),
 # and its figures.
 INTENT_LABEL = "意図"
-SCOPE_WORDS = {"population": "対象", "grain": "粒度", "denominator": "分母"}
-FIGURES_HEADING = "図"
+# The check of the computation names these subjects in the same words.
+SCOPE_WORDS = {
+    name: CHECK_SUBJECT_WORDS[CheckSubject(name)]
+    for name in ("population", "grain", "denominator")
+}
+FIGURES_HEADING = CHECK_SUBJECT_WORDS[CheckSubject.figures]
 
 
 @dataclass(frozen=True)
@@ -383,6 +395,7 @@ def _status(note: DesignNote, anchor: str) -> Html:
         None if stage_line is None else el("p", stage_line),
         el("p", journal),
         el("p", f"notebook の結果（verdict）: {verdict}"),
+        _check_line(note),
         None
         if concluded
         else el("p", "結論はまだ出ていない（分析設計が terminal status でない）。"),
@@ -404,6 +417,18 @@ def _status(note: DesignNote, anchor: str) -> Html:
         class_="status",
         id=f"{anchor}-status",
     )
+
+
+def _check_line(note: DesignNote) -> Html | None:
+    said = check_summary(note.check)
+    if said is None:
+        return None
+    return el("p", el("a", said, href=f"#{check_anchor(note_anchor(note.design.id))}"))
+
+
+def _check(note: DesignNote, anchor: str) -> Html:
+    shown = None if note.cells is None else {c.name for c in note.cells}
+    return check_section(note.check, anchor, shown)
 
 
 def _opening(design: AnalysisDesign, anchor: str) -> Html:
@@ -718,7 +743,8 @@ def _code(note: DesignNote, anchor: str) -> Html:
                     el(
                         "details",
                         el("summary", _cell_heading(c)),
-                        el("pre", el("code", c.source)),
+                        # The target inside the fold: a browser opens the cell on a link.
+                        el("pre", el("code", c.source), id=cell_anchor(anchor, c.name)),
                     )
                     for c in note.cells
                 ),
@@ -836,6 +862,7 @@ def render_note(note: DesignNote) -> Html:
         _results(note, anchor),
         _reviews(note, anchor),
         _conclusion(note, anchor),
+        _check(note, anchor),
         _code(note, anchor),
         _lineage(note, anchor),
         _progress(note, anchor),
