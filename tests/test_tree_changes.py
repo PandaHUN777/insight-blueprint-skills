@@ -17,9 +17,11 @@ from skills._shared.tree_changes import (
     ChangeKind,
     CitedAbove,
     EvidenceChange,
+    StatementChange,
     UncitedBelow,
     answer_changes,
     cited_above,
+    statement_change,
     uncited_below,
 )
 
@@ -857,3 +859,268 @@ class TestWhetherAnEventWasListedBefore:
 
         assert shown_before(tree) == {F1: True, F2: False}
         assert shown_before(tree, "LIB-Q02") == {F1: True, F2: False}
+
+
+def statements_of(change: StatementChange) -> dict[str, list]:
+    return {
+        "added": texts(change.added),
+        "removed": texts(change.removed),
+        "reworded": [(r.before.text, r.after.text) for r in change.reworded],
+    }
+
+
+def statement_change_of(*answers: dict) -> StatementChange:
+    return statement_change(tree_of(*answers).node("LIB-Q01"))
+
+
+class TestStatementChange:
+    """The last answer next to the one before it, statement by statement (ADR-0075)."""
+
+    def test_a_first_answer_adds_every_statement(self) -> None:
+        change = statement_change_of(
+            answer(1, said("claim", "346 件", E1), said("weakening", "一部は推計", E2))
+        )
+
+        assert (change.node_id, change.first_answer, change.kept) == (
+            "LIB-Q01",
+            True,
+            0,
+        )
+        assert statements_of(change) == {
+            "added": ["346 件", "一部は推計"],
+            "removed": [],
+            "reworded": [],
+        }
+
+    def test_a_statement_in_both_answers_is_only_counted(self) -> None:
+        change = statement_change_of(
+            answer(1, said("claim", "346 件", E1)),
+            answer(2, said("claim", "346 件", E1)),
+        )
+
+        assert (change.first_answer, change.kept) == (False, 1)
+        assert statements_of(change) == {"added": [], "removed": [], "reworded": []}
+
+    def test_a_new_statement_citing_nothing_the_old_ones_cite_is_added(self) -> None:
+        change = statement_change_of(
+            answer(1, said("claim", "346 件", E1)),
+            answer(2, said("claim", "346 件", E1), said("claim", "取消は 12 件", E2)),
+        )
+
+        assert change.kept == 1
+        assert statements_of(change) == {
+            "added": ["取消は 12 件"],
+            "removed": [],
+            "reworded": [],
+        }
+
+    def test_a_statement_left_out_whose_events_nothing_new_cites_is_removed(
+        self,
+    ) -> None:
+        change = statement_change_of(
+            answer(1, said("claim", "346 件", E1), said("claim", "取消は 12 件", E2)),
+            answer(2, said("claim", "346 件", E1)),
+        )
+
+        assert change.kept == 1
+        assert statements_of(change) == {
+            "added": [],
+            "removed": ["取消は 12 件"],
+            "reworded": [],
+        }
+
+    def test_an_old_and_a_new_statement_citing_one_event_are_one_reworded_pair(
+        self,
+    ) -> None:
+        change = statement_change_of(
+            answer(1, said("claim", "346 件", E1, E2)),
+            answer(2, said("claim", "346 件で、延長の余地がある", E2, E3)),
+        )
+
+        assert change.kept == 0
+        assert statements_of(change) == {
+            "added": [],
+            "removed": [],
+            "reworded": [("346 件", "346 件で、延長の余地がある")],
+        }
+
+    def test_every_statement_that_is_not_kept_is_listed_once(self) -> None:
+        # One old statement pairs with the first new one citing its event; the
+        # second new one has nothing left to pair with.
+        change = statement_change_of(
+            answer(1, said("claim", "346 件", E1), said("claim", "旧い注意", E3)),
+            answer(
+                2,
+                said("claim", "346 件を数えた", E1),
+                said("weakening", "346 件は推計を含む", E1),
+            ),
+        )
+
+        assert statements_of(change) == {
+            "added": ["346 件は推計を含む"],
+            "removed": ["旧い注意"],
+            "reworded": [("346 件", "346 件を数えた")],
+        }
+
+    def test_a_new_statement_pairs_with_the_old_one_sharing_the_most_events(
+        self,
+    ) -> None:
+        change = statement_change_of(
+            answer(
+                1, said("claim", "取消は 12 件", E2), said("claim", "346 件", E1, E2)
+            ),
+            answer(2, said("claim", "346 件のうち取消は 12 件", E1, E2)),
+        )
+
+        assert statements_of(change) == {
+            "added": [],
+            "removed": ["取消は 12 件"],
+            "reworded": [("346 件", "346 件のうち取消は 12 件")],
+        }
+
+    def test_the_pairs_do_not_depend_on_the_order_of_the_new_statements(self) -> None:
+        # Gate of Epic 37 (F1): taking the new statements in turn gave the first one
+        # the old statement a later one shared more events with.
+        old = said("claim", "346 件のうち取消は 12 件", E1, E2)
+        narrow, wide = (
+            said("claim", "346 件", E1),
+            said("claim", "取消は 12 件", E1, E2),
+        )
+
+        for new in ((narrow, wide), (wide, narrow)):
+            change = statement_change_of(answer(1, old), answer(2, *new))
+
+            assert statements_of(change) == {
+                "added": ["346 件"],
+                "removed": [],
+                "reworded": [("346 件のうち取消は 12 件", "取消は 12 件")],
+            }
+
+    def test_two_old_and_two_new_statements_pair_by_the_events_they_share(self) -> None:
+        change = statement_change_of(
+            answer(
+                1, said("claim", "前の広い文", E1, E2), said("claim", "前の狭い文", E1)
+            ),
+            answer(
+                2, said("claim", "後の狭い文", E1), said("claim", "後の広い文", E1, E2)
+            ),
+        )
+
+        assert statements_of(change) == {
+            "added": [],
+            "removed": [],
+            "reworded": [("前の狭い文", "後の狭い文"), ("前の広い文", "後の広い文")],
+        }
+
+    def test_pairs_sharing_as_many_events_go_to_the_statements_written_first(
+        self,
+    ) -> None:
+        change = statement_change_of(
+            answer(1, said("claim", "前の1つ目", E1), said("claim", "前の2つ目", E1)),
+            answer(2, said("claim", "後の1つ目", E1), said("claim", "後の2つ目", E1)),
+        )
+
+        assert statements_of(change)["reworded"] == [
+            ("前の1つ目", "後の1つ目"),
+            ("前の2つ目", "後の2つ目"),
+        ]
+
+    def test_among_as_many_shared_events_the_same_words_pair_first(self) -> None:
+        # Gate of Epic 37 (F9): two statements marked as the analyst's view and written
+        # in the other order paired crosswise, so neither pair kept its words.
+        first, second = said("claim", "346 件", E1), said("claim", "取消は 12 件", E1)
+        marked = [s | {"analyst_view": True} for s in (first, second)]
+
+        for new in (marked, marked[::-1]):
+            change = statement_change_of(answer(1, first, second), answer(2, *new))
+
+            assert sorted(statements_of(change)["reworded"]) == [
+                ("346 件", "346 件"),
+                ("取消は 12 件", "取消は 12 件"),
+            ]
+
+    @pytest.mark.parametrize(
+        ("after", "differs"),
+        [
+            (said("claim", "346 件を数えた", E1), ["text"]),
+            (said("weakening", "346 件", E1), ["kind"]),
+            (
+                said("claim", "346 件", E1) | {"analyst_view": True},
+                ["analyst_view_added"],
+            ),
+            (said("claim", "346 件", E1, E2), ["cites"]),
+            (
+                said("undetermined", "346 件か", E1, E2) | {"analyst_view": True},
+                ["text", "kind", "analyst_view_added", "cites"],
+            ),
+        ],
+        ids=["words", "kind", "marked", "cites", "all"],
+    )
+    def test_a_pair_names_what_differs(self, after: dict, differs: list[str]) -> None:
+        # Gate of Epic 37 (F10): the step copies these values into words (ADR-0072).
+        change = statement_change_of(
+            answer(1, said("claim", "346 件", E1)), answer(2, after)
+        )
+
+        assert [list(r.changed) for r in change.reworded] == [differs]
+
+    def test_a_pair_that_loses_the_mark_says_so(self) -> None:
+        marked = said("claim", "346 件", E1) | {"analyst_view": True}
+        change = statement_change_of(
+            answer(1, marked), answer(2, said("claim", "346 件", E1))
+        )
+
+        assert [list(r.changed) for r in change.reworded] == [["analyst_view_removed"]]
+
+    def test_a_pair_that_cites_the_same_events_in_another_order_says_so(self) -> None:
+        change = statement_change_of(
+            answer(1, said("claim", "346 件", E1, E2)),
+            answer(2, said("claim", "346 件", E2, E1)),
+        )
+
+        assert [list(r.changed) for r in change.reworded] == [["cite_order"]]
+
+    def test_statements_in_another_order_are_all_kept(self) -> None:
+        # ``tree_io answer`` writes such an answer; which statement comes first
+        # is not a change of any statement (#279 is not decided here).
+        first, second = said("claim", "346 件", E1), said("claim", "取消は 12 件", E2)
+        change = statement_change_of(answer(1, first, second), answer(2, second, first))
+
+        assert change.kept == 2
+        assert statements_of(change) == {"added": [], "removed": [], "reworded": []}
+
+    @pytest.mark.parametrize(
+        "after",
+        [
+            said("weakening", "346 件", E1),
+            said("claim", "346 件", E1, E2),
+            said("claim", "346 件", E1) | {"analyst_view": True},
+        ],
+        ids=["kind", "cites", "analyst_view"],
+    )
+    def test_the_same_words_are_kept_only_with_the_same_kind_cites_and_mark(
+        self, after: dict
+    ) -> None:
+        # What ``tree_io answer`` calls unchanged: the whole statement is equal.
+        change = statement_change_of(
+            answer(1, said("claim", "346 件", E1)), answer(2, after)
+        )
+
+        assert change.kept == 0
+        assert statements_of(change)["reworded"] == [("346 件", "346 件")]
+
+    def test_a_statement_written_twice_is_kept_as_often_as_it_was_there(self) -> None:
+        same = said("claim", "346 件", E1)
+        change = statement_change_of(answer(1, same), answer(2, same, same))
+
+        assert change.kept == 1
+        assert statements_of(change)["added"] == ["346 件"]
+
+    def test_the_answers_before_the_last_two_are_not_compared(self) -> None:
+        change = statement_change_of(
+            answer(1, said("claim", "最初の文", E1)),
+            answer(2, said("claim", "2回目の文", E2)),
+            answer(4, said("claim", "2回目の文", E2)),
+        )
+
+        assert (change.kept, statements_of(change)["removed"]) == (1, [])

@@ -82,6 +82,7 @@ flowchart TD
   書き込む前の正本があれば、主題の版が減っていないことと、今の版より前の版が変わっていないことも確かめる。論点ツリーの決定と現時点の答えは足すことだけができる。
   現時点の答えの引用先が実在するか、文の数が引用先の本文にあるかは、ここでは確かめない。journal を読む必要があるので、ツリーの検査（`tree_check`。[ADR-0025](adr/0025-cited-answers-checked-after-writing.md)）が確かめる。
   現時点の答えは `tree_io answer` で書く。`tree_io answer` は書く前にツリーの検査を呼び、違反があれば何も書かない。
+  `tree_io answer --dry-run`（下書きの検査、`check_draft`）は、同じ入力を同じ関数で検査し、論点ツリーを書かない。違反は、書こうとして拒まれるときと同じものが出る。違反が0件のときだけ、書くことになる論点のうち文が変わる論点ごとの文の変化（`StatementChange`）を返す。文の変化は保存せず、`tree_changes` が候補の論点ツリーから導く。分析者に書く前に見せる答えの下書きの文は、この出力からだけ取る（[ADR-0073](adr/0073-a-checked-draft-may-be-shown-before-it-is-written.md)、[ADR-0075](adr/0075-answer-dry-run-checks-without-writing-and-gives-what-is-shown.md)）。
   答えの文は分析者の見立ての印（`analyst_view`）を持てる。印のある文も同じ検査を受け、書いた答えの印は後から変えられない（[ADR-0068](adr/0068-an-answer-statement-may-be-the-analysts-view.md)）。
   論点ツリーの決定は `tree_io decide` で書く。決定が理由の根拠にした出来事を引用していれば、書く前にツリーの検査を呼び、違反があれば何も書かない。引用を持たない決定は検査しない（[ADR-0058](adr/0058-a-tree-decision-may-cite-the-events-behind-its-reason.md)）。
   進捗は項目に無いので、保存できない。結んだ分析設計の状態から進捗を導く規則は `QuestionTree.progress` にあり、ページ・`tree_io progress`・レポートがこれを呼ぶ。ファイルを読んで渡すのは `tree_read` で、CLI は `tree_io progress` である。
@@ -496,7 +497,7 @@ sequenceDiagram
 
 再開する所は `tree_io position` が導く。最新の論点ツリーの決定が指す全部の論点（次に調べる論点と一緒に任せた論点）を読み、
 終わっていない分析設計が1つでもあれば `in_progress`、決定が指す論点のどれかに決定より後の分析設計が無ければ `not_started`（`undesigned_node_ids` がその論点を並べる）、どれにもあって、どれも終わったか止めたなら `concluded` になる。
-止めた分析は再開しないので、巡回を待たせない。`position` は論点ごとに、結んだ分析設計とその分析の段階も返す（[ADR-0061](adr/0061-a-tree-decision-may-hand-over-several-questions-and-the-stage-is-derived.md)）。最後の決定が区切る決定で、その後に分析設計を起こしていなければ `closed` になる。
+止めた分析は再開しないので、巡回を待たせない。`position` は論点ごとに、結んだ分析設計とその分析の段階も返す（[ADR-0061](adr/0061-a-tree-decision-may-hand-over-several-questions-and-the-stage-is-derived.md)）。最後の決定が区切る決定で、その後に分析設計を起こしていなければ `closed` になる。区切る決定は論点を1つ指し、前の決定が一緒に指した論点も区切る。`position` はその論点を `closed_with_node_ids` で返す。
 
 ## Domain Model
 
@@ -953,6 +954,7 @@ Epic の一覧と DesignDoc へのリンクは [PRD のロードマップ](PRD.m
 | Epic 34 | Question tree（`tree_io render` の表示: 答えの変化、上の論点での引用、引用していない下の結果、進み具合の数。`tree_check` と `TreeDecision` の引用）+ Skill layer（`/analysis-reflection` の決める場面）+ 引き継ぎの試行（2本目の合成シナリオと6つ目の問い） |
 | Epic 35 | Question tree（`TreeDecision` が指す論点の並び、`tree_io position` と進捗が読む分析の段階、`tree_io render` の任せる前に読む節、`tree_check` が数えないもの）+ YAML I/O（`design_io` と `tree_io` の読んでから書くまでのロック、分析設計のデータの範囲、分析者への確認と止める命令）+ Skill layer（`/analysis-auto` のまとめて任せる流れ） |
 | Epic 36 | Question tree（`AnswerStatement` の分析者の見立ての印、`tree_io changes` が返す前の回に見せた結果）+ YAML I/O（`design_io check` と計算の点検の記録）+ Skill layer（`/analysis-reflection` の読みを先に聞く問いと根拠の推奨、読む前の計算の点検、`/analysis-review` の結果のレビューの観点、`/analysis-auto` と `/analysis-reflection` の参照ファイル） |
+| Epic 37 | Question tree（`tree_io answer --dry-run` と、文ごとの前と後）+ Skill layer（`/analysis-reflection` の、答えを書く前の問いに並べる答えの下書きと、`contradicts` の結果を引く種類の決まり、入口と参照ファイルの長さ） |
 
 
 ## 参照

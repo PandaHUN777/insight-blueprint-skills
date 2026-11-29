@@ -76,7 +76,7 @@ class TestTheDraftNeverFixesAClaimThatSaysMoreOnItsOwn:
             _drafts(),
         )
 
-    def test_the_rules_that_still_change_a_kept_statement_hold_the_contradicts_one(
+    def test_a_kept_statement_is_changed_only_for_a_rule_or_a_violation(
         self,
     ) -> None:
         fixed = re.search(
@@ -85,12 +85,8 @@ class TestTheDraftNeverFixesAClaimThatSaysMoreOnItsOwn:
             _drafts(),
         )
         assert fixed
-        # The parenthesis names the contradicts rule and nothing else.
-        assert re.search(
-            r"breaks a rule of this step \(a `contradicts` event cited outside a"
-            r" `weakening`\) or where",
-            fixed.group(0),
-        )
+        # Seeming to say more is no rule of the step, so it is no such break.
+        assert re.search(r"breaks a rule of this step or where", fixed.group(0))
 
 
 class TestTheQuestionListsTheStatementsThatSeemToSayMore:
@@ -101,7 +97,7 @@ class TestTheQuestionListsTheStatementsThatSeemToSayMore:
     ) -> None:
         parts = re.findall(r"^\d\. \*\*([^*]+)\*\*", _offer(), re.MULTILINE)
         assert parts.index("Overstated") == parts.index("Dropped") + 1
-        assert parts.index("The question") == parts.index("Overstated") + 1
+        assert parts[-1] == "The question"
 
     def test_the_part_lists_claims_of_the_current_answer_that_seem_to_say_more(
         self,
@@ -139,8 +135,8 @@ class TestTheQuestionListsTheStatementsThatSeemToSayMore:
 
     def test_a_node_with_such_a_claim_gets_a_block(self) -> None:
         assert re.search(
-            r"(?i)show one block for each node that leaves an event out or has a"
-            r" claim that seems to say more than its cites",
+            r"(?i)a node without nodes below it that has the part \*\*Overstated\*\*"
+            r" takes a block of its own",
             unwrap(_offer()),
         )
 
@@ -156,7 +152,7 @@ class TestTheQuestionListsTheStatementsThatSeemToSayMore:
     def test_the_closing_question_asks_what_to_do_with_the_statements(self) -> None:
         offer = _offer()
         assert (
-            "外す番号、足す番号、見立ての言い直し、前の答えの文の扱いがあれば、"
+            "外す番号、足す番号、見立ての言い直し、文の直し、前の答えの文の扱いがあれば、"
             "あわせて書いてください。" in unwrap(offer).replace(" ", "")
         )
         assert re.search(
@@ -204,7 +200,7 @@ class TestTheAnalystDecidesWhatHappensToEachStatement:
             r" written without it[^.]*ask whether to keep or weaken it",
             offer,
         )
-        assert re.search(r"(?i)never say in Step T5 that it was dropped", offer)
+        assert re.search(r"(?i)that last statement is never listed as dropped", offer)
 
     def test_a_weakened_statement_takes_the_analysts_words_or_says_only_its_cites(
         self,
@@ -256,4 +252,33 @@ class TestTheAnalystDecidesWhatHappensToEachStatement:
         offer = _offer()
         assert "前の答えの文を、あなたが選んだとおり弱めた" in offer
         assert "前の答えの文を、あなたが選んだとおり落とした" in offer
-        assert re.search(r"(?i)in Step T5[^.]*`\{reason\}`", unwrap(offer))
+        assert re.search(r"(?i)Step T5[^.]*`\{reason\}`", unwrap(offer))
+
+
+class TestAChoiceIsShownBeforeItIsWritten:
+    """Epic 37, US-2 AC 3: the sentence a choice leaves is read before it is written."""
+
+    def test_the_draft_keeps_the_statement_until_the_analyst_chooses(self) -> None:
+        assert re.search(
+            r"(?i)until the analyst chooses, the draft keeps each of them as it is",
+            unwrap(_offer()),
+        )
+
+    def test_a_weakened_or_dropped_statement_is_shown_before_the_answers_are_written(
+        self,
+    ) -> None:
+        offer = _offer()
+        assert re.search(
+            r"(?i)a statement weakened or dropped here is checked with the draft and"
+            r" shown under 直した所 before the answers are written",
+            unwrap(offer),
+        )
+        assert "（あなたが選んだとおり弱めた）" in offer
+        assert "（あなたが選んだとおり落とした）" in offer
+
+    def test_step_t5_is_never_the_first_place_the_analyst_reads_it(self) -> None:
+        assert re.search(
+            r"(?i)Step T5 names the same choice in `\{reason\}`[^.]*never the first"
+            r" place the analyst reads the sentence",
+            unwrap(_offer()),
+        )

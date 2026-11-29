@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`tree_io answer --dry-run` checks the answers about to be written and writes nothing.** It takes
+  the input of `tree_io answer`, runs the same check, and exits 3 with the violations a write would
+  report, or 0 with none. With no violation the output also has `statement_changes`: for each node whose
+  statements a write would change, the count of statements kept and the statements added, removed and reworded next
+  to its current answer. A reworded pair names what changed in `changed`: its words, its kind, its mark as
+  the analyst's view, the events it cites or their order. With any violation `statement_changes` is null. A statement that names a node
+  of the tree or says 「N回目の振り返り」 passes the dry run and `tree_io decide` as it passes a write
+  ([ADR-0075](docs/adr/0075-answer-dry-run-checks-without-writing-and-gives-what-is-shown.md), #327, #277).
+
+### Changed
+
+- **Closing a walk of several questions says that all of them stopped.** A decision of the kind
+  区切る names one question, and the questions handed over with it stop with it. `tree_io position`
+  now returns them as `closed_with_node_ids`, the page of the tree says so under 次に調べる論点 and on
+  the card of each of them, and the report lists them under 調べるのを止めた論点. The theme reflection
+  no longer asks which questions to close (#337).
+- **The question of the analyst's view says first what is being decided.** Three lines before it say
+  that the answer of the subject is being written again, what is listed, and that the view becomes one
+  sentence of that answer. The sentences a step gives for the analyst are shown as written, not
+  reworded to the tone of the conversation, and after writing every answer is shown in full (#325).
+- **The theme reflection shows the checked sentences before it writes them.** The question before
+  the answers are written now lists, node by node, the sentences this round adds, changes (before
+  and after) and takes out, with the count of the ones that stay, and asks 「この文で、答えを書いて
+  よいですか」. The sentences come from `tree_io answer --dry-run`, so every one passed the check a
+  write runs. A correction is checked the same way and only what it changed is listed again, under
+  直した所; nothing is written, and no reflection round is added, until the analyst takes the
+  sentences. A sentence that changes only its kind, its mark as the analyst's view or the order of
+  its cites is shown once with what differs. What the analyst says of a view that fails the check
+  goes back into the checked sentences and is not written on the spot. An earlier answer the record
+  no longer bears and that has no result left to cite is listed under Stale answers. A sentence of
+  an earlier answer the analyst chooses to weaken or drop is shown there
+  too, before it is written, and no longer first in Step T5. An earlier answer that the record no
+  longer bears is found by a `tree_check` before the
+  drafts and written again in the same round. After writing, Step T5 shows the answers as written and
+  no longer their before and after
+  ([ADR-0073](docs/adr/0073-a-checked-draft-may-be-shown-before-it-is-written.md),
+  [ADR-0074](docs/adr/0074-the-draft-is-shown-in-the-one-question-before-writing.md), #328, #329).
+- **A result against the hypothesis of its design is placed by what it says of the answer.** The
+  theme reflection still cites every `contradicts` result that bears on a node, but no longer always
+  as 注意すべきこと: a result that bears out the answer of the node may be cited as
+  これまでわかっていること, and the sentence then ends with
+  （分析設計の検証仮説には逆らう結果。この論点の答えは支える） where it is shown before writing. A
+  sentence kept from an earlier answer is not rewritten for citing such a result
+  ([ADR-0076](docs/adr/0076-a-contradicting-result-is-placed-by-its-direction-to-the-answer.md), #330, #314).
+- **`/analysis-reflection` reads only the steps of its route.** The SKILL.md only routes (Step 0, the
+  command tables, Chaining). The reflection on one design (Steps 1 to 5) moved to
+  `references/design-reflection.md`, and Steps T3 and T4 of the theme reflection to
+  `references/theme-answers.md` and `references/theme-write.md`, read once Step T3 is reached. No step changed its words. Structure
+  tests hold the SKILL.md to 150 lines and each reference file to 400 (#313).
+
 ## [0.23.0] - 2026-11-29
 
 ### Added

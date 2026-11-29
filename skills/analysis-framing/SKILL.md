@@ -255,7 +255,8 @@ the theme (at the end of this step).
 
 1. Run `tree_io progress --theme {theme_id}` and `tree_io candidates --theme {theme_id}`.
 2. Show every node the latest decision names (the last entry of `decisions`: its `node_id`
-   and its `with_node_ids`, the `node_ids` of `tree_io position`), each with its
+   and its `with_node_ids`, the `node_ids` of `tree_io position`) and, after a `close`, also
+   the nodes that stopped with it (`closed_with_node_ids`), each with its
    progress and the designs linked to it. Say the progress the way the page does: the word
    of `progress` (`not_started` 未着手, `investigating` 調べている, `stopped` 止めた,
    `analyzed` 分析済み), then,
@@ -269,7 +270,8 @@ the theme (at the end of this step).
 4. If the chosen node already has a design linked to it, say which designs and their
    status, and ask whether the analyst wants another design on the same node. Go on only
    after an explicit yes.
-5. If the analyst chose the same node, or the same nodes, the latest decision names, write no decision: the
+5. If the analyst chose the same node, or the same nodes, the latest decision names (its
+   `node_ids`, not the `closed_with_node_ids` of a `close`), write no decision: the
    tree already says so. This holds after a `close` too; designing on that node resumes it.
 6. If the analyst chose another node, or another set of nodes, ask for the reason and record
    the change, in the analyst's words:
@@ -279,8 +281,8 @@ echo '{"kind": "return", "node_id": "LIB-Q03",
   "reason": "数え方は定まったので、通知が期限に間に合っているかを先に確かめる"}' | tree_io decide --theme LIB
 ```
 
-`kind` is `deepen` when the chosen node is below the node of the latest decision, and
-`return` otherwise. Never write a `close` here: stopping is decided in
+`kind` is `deepen` when the chosen node is a node the latest decision names, or below one,
+and `return` otherwise. Never write a `close` here: stopping is decided in
 `/analysis-reflection {theme_id}`, after the analyst has seen the current answers.
 `tree_io` sets the round. If `decide` exits non-zero, show stderr and ask again; do not
 output the Framing Brief for a node the tree does not name.
@@ -288,7 +290,7 @@ output the Framing Brief for a node the tree does not name.
 **Several nodes in one decision.** The analyst may choose several nodes that are handed
 over together. The first goes into `node_id` and the rest into `"with_node_ids"`, a list of
 node ids in the same payload (`"with_node_ids": ["LIB-Q04", "LIB-Q06"]`). `kind` is read from
-`node_id` alone. A `close` takes none.
+`node_id` alone. A `close` takes none: it closes every node the decision before it named.
 
 Only nodes that do not wait for each other go together. A node waits for another when its
 design cannot be written before the other's result is known: what it counts, what it

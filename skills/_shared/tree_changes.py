@@ -9,14 +9,18 @@ with the events it was given.
 A change is told only by which events an answer cites and by the kind and text
 of the statements that cite them. A reworded sentence and a withdrawn one look
 the same from here, so no value says why something changed.
+
+``statement_change`` tells the same two answers apart statement by statement
+(Epic 37, ADR-0075): what a draft keeps, adds, removes and rewords.
 """
 
 from __future__ import annotations
 
 from enum import StrEnum
 from itertools import pairwise
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, computed_field
 
 from insight_blueprint.models.tree import (
     Answer,
@@ -167,6 +171,118 @@ def _said(statements: tuple[AnswerStatement, ...]) -> set[tuple[StatementKind, s
 def _views(statements: tuple[AnswerStatement, ...]) -> set[tuple[str, bool]]:
     """Which of the statements are the analyst's view, by what they say."""
     return {(s.text, s.analyst_view) for s in statements}
+
+
+# What a reworded pair differs in. The order here is the order of ``Reworded.changed``.
+ChangedPart = Literal[
+    "text", "kind", "analyst_view_added", "analyst_view_removed", "cites", "cite_order"
+]
+
+
+class Reworded(BaseModel):
+    """A statement only the answer before holds, and one only the last answer holds.
+
+    The two cite at least one event in common, which is all that pairs them:
+    a statement pairs with the one sharing the most events with it.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    before: AnswerStatement
+    after: AnswerStatement
+
+    @computed_field
+    @property
+    def changed(self) -> tuple[ChangedPart, ...]:
+        """What the two statements differ in, so a skill says it without comparing them."""
+        before, after = self.before, self.after
+        same_events = set(before.cites) == set(after.cites)
+        found: dict[ChangedPart, bool] = {
+            "text": before.text != after.text,
+            "kind": before.kind != after.kind,
+            "analyst_view_added": after.analyst_view and not before.analyst_view,
+            "analyst_view_removed": before.analyst_view and not after.analyst_view,
+            "cites": not same_events,
+            "cite_order": same_events and before.cites != after.cites,
+        }
+        return tuple(what for what, is_changed in found.items() if is_changed)
+
+
+class StatementChange(BaseModel):
+    """The last answer of a node next to the one before it, statement by statement.
+
+    ``kept`` counts the statements both answers hold. Every other statement of
+    either answer is in exactly one of ``added``, ``removed`` and ``reworded``,
+    in the order its answer wrote it.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    node_id: str
+    first_answer: bool
+    kept: int
+    added: tuple[AnswerStatement, ...]
+    removed: tuple[AnswerStatement, ...]
+    reworded: tuple[Reworded, ...]
+
+
+def statement_change(node: QuestionNode) -> StatementChange:
+    """What the last answer of *node*, which has one, changed in the answer before it.
+
+    Two statements are the same one only when they are equal as a whole, the
+    comparison by which ``tree_io answer`` calls an answer unchanged. The order
+    of the statements is not compared here: an answer that only reorders them
+    is written, and keeps every statement.
+    """
+    *earlier, last = node.answers
+    only_before = list(earlier[-1].statements) if earlier else []
+    only_after: list[AnswerStatement] = []
+    for statement in last.statements:
+        if statement in only_before:
+            only_before.remove(statement)
+        else:
+            only_after.append(statement)
+    kept = len(last.statements) - len(only_after)
+
+    paired = _pairs(only_before, only_after)
+    return StatementChange(
+        node_id=node.id,
+        first_answer=not earlier,
+        kept=kept,
+        added=tuple(s for at, s in enumerate(only_after) if at not in paired),
+        removed=tuple(
+            s for at, s in enumerate(only_before) if at not in paired.values()
+        ),
+        reworded=tuple(
+            Reworded(before=only_before[paired[at]], after=only_after[at])
+            for at in sorted(paired)
+        ),
+    )
+
+
+def _pairs(
+    before: list[AnswerStatement], after: list[AnswerStatement]
+) -> dict[int, int]:
+    """Which statement of *before* each statement of *after* rewords, by position.
+
+    Every two statements that share an event are candidates, and the ones sharing
+    the most events pair first, so the result does not depend on which statement
+    an answer wrote first. Among as many shared events, two statements with the
+    same words pair before the others, then the earlier statements. Pairs are
+    taken one at a time from the most shared events down: the total of shared
+    events over all pairs is not made as large as it could be.
+    """
+    shared = sorted(
+        (-len(set(new.cites) & set(old.cites)), new.text != old.text, new_at, old_at)
+        for new_at, new in enumerate(after)
+        for old_at, old in enumerate(before)
+        if set(new.cites) & set(old.cites)
+    )
+    paired: dict[int, int] = {}
+    for _, _, new_at, old_at in shared:
+        if new_at not in paired and old_at not in paired.values():
+            paired[new_at] = old_at
+    return paired
 
 
 def uncited_below(tree: QuestionTree) -> dict[str, tuple[UncitedBelow, ...]]:

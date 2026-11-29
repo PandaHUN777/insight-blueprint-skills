@@ -14,6 +14,8 @@ Progress is never written. What is derived from the tree (``progress``,
 Usage from a skill (CLI):
     echo '<json>' | python -m skills._shared.tree_io create --base-dir .insight
     echo '{"answers": [...]}' | python -m skills._shared.tree_io answer --theme LIB
+    echo '{"answers": [...]}' | python -m skills._shared.tree_io answer --theme LIB \\
+        --dry-run   # the same check, and nothing is written
     python -m skills._shared.tree_io render --design LIB-H01   # the analysis note
     python -m skills._shared.tree_io changes --theme LIB   # what each answer changed
     echo '{"answers": [...]}' | python -m skills._shared.tree_io changes --theme LIB \\
@@ -23,6 +25,8 @@ Usage from a skill (CLI):
 Exit 0: done. Exit 1: error (message on stderr). Exit 3 (answer, decide and report
 only): nothing was written, and why is in the JSON on stdout: the check found
 violations (answer, decide), or no report can be trusted (report, its ``reasons``).
+``answer --dry-run`` never writes: it exits 3 when the check found violations and
+0 when it found none.
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ import json
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from ruamel.yaml import YAMLError
@@ -76,6 +80,7 @@ from skills._shared.tree_read import (
     render_design,
     report,
     require_design,
+    statement_changes_of,
     tree_path,
 )
 
@@ -465,8 +470,11 @@ def copy_hearing(
         return {"copied": True, "event": event}
 
 
-class _AnswerEntry(BaseModel):
-    """What a caller says about one node in ``answer``: nothing tree_io sets."""
+class AnswerDraft(BaseModel):
+    """The draft of the next answer to one node, as a caller of ``answer`` gives it.
+
+    It holds nothing tree_io sets, and it is never stored as it is.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -474,9 +482,19 @@ class _AnswerEntry(BaseModel):
     statements: list[AnswerStatement] = Field(min_length=1)
 
 
+class RoundCheck(TypedDict):
+    """What ``answer`` gives back: the round, and what was written, unchanged or refused."""
+
+    round: int
+    root_revision: int
+    written: list[dict]
+    unchanged: list[str]
+    violations: list[dict]
+
+
 def answer(
     theme_id: str, *, answers: list[dict], base_dir: Path = DEFAULT_BASE_DIR
-) -> dict:
+) -> RoundCheck:
     """Append one reflection round of answers, if the cited-answer check passes.
 
     *answers* holds ``{"node_id", "statements"}`` entries. The round and the root
@@ -492,36 +510,103 @@ def answer(
     violation carries the round its answer would have had.
     """
     with write_lock(base_dir):
-        # The payload is JSON a model wrote, so it is parsed before anything reads it.
-        entries = TypeAdapter(list[_AnswerEntry]).validate_python(answers)
-        tree = load_tree_model(theme_id, base_dir)
-        result: dict[str, Any] = {
-            "round": tree.current_round(),
-            "root_revision": tree.current_revision().revision,
-            "written": [],
-            "unchanged": [],
-            "violations": [],
-        }
-        written, result["unchanged"] = _append_round(tree, entries)
-        if not written:
-            return result
+        check, tree = _checked_round(theme_id, answers, base_dir)
+        if tree is not None and check["written"]:
+            _save(tree, theme_id, base_dir)
+            check["round"] += 1
+        return check
 
-        # Checked before the journals are read, so a malformed cite never reaches a path.
-        candidate_tree = _checked(tree, theme_id)
-        being_written = {w["node_id"] for w in written}
-        result["violations"] = [
-            reported(v)
-            for v in check_tree(candidate_tree, base_dir)
-            if v.node_id in being_written
-        ]
-        if not result["violations"]:
-            _save(candidate_tree, theme_id, base_dir)
-            result |= {"round": result["round"] + 1, "written": written}
-        return result
+
+class DraftCheck(RoundCheck):
+    """What ``check_draft`` gives back: the result of ``answer``, and what may be shown."""
+
+    statement_changes: list[dict[str, Any]] | None
+
+
+def check_draft(
+    theme_id: str, *, answers: list[dict], base_dir: Path = DEFAULT_BASE_DIR
+) -> DraftCheck:
+    """Check the answers ``answer`` takes as it would, and write nothing (ADR-0075).
+
+    The result is the one ``answer`` would give, with two differences. ``round``
+    stays the last round the tree holds, and ``written`` names the nodes a write
+    would write. ``statement_changes`` holds, for each of those nodes whose
+    statements change, what its draft changes in its current answer, statement by
+    statement. A node written with the same statements, in another order or for a
+    newer root revision, has no entry. It is ``None`` with any violation, so a
+    statement that did not pass is never in the result: a skill shows the analyst
+    a draft only from here, and shows one when the list is not empty.
+    """
+    # No write lock: nothing is written, and each file is replaced whole when it is.
+    check, tree = _checked_round(theme_id, answers, base_dir)
+    written = [w["node_id"] for w in check["written"]]
+    return DraftCheck(
+        **check,
+        statement_changes=None if tree is None else _changed(tree, written),
+    )
+
+
+def _changed(tree: QuestionTree, written: list[str]) -> list[dict[str, Any]]:
+    """The statement changes of the written nodes that add, remove or reword one."""
+    return [
+        change
+        for change in statement_changes_of(tree, written)
+        if change["added"] or change["removed"] or change["reworded"]
+    ]
+
+
+class _Candidate(NamedTuple):
+    """The tree with one more round appended, and what the round holds."""
+
+    tree: QuestionTree
+    round: int
+    root_revision: int
+    written: list[dict]
+    unchanged: list[str]
+
+
+def _candidate(theme_id: str, answers: list[dict], base_dir: Path) -> _Candidate:
+    """The tree as ``answer`` would leave it, not yet checked against the journals."""
+    # The payload is JSON a model wrote, so it is parsed before anything reads it.
+    entries = TypeAdapter(list[AnswerDraft]).validate_python(answers)
+    tree = load_tree_model(theme_id, base_dir)
+    last_round = tree.current_round()
+    revision = tree.current_revision().revision
+    written, unchanged = _append_round(tree, entries)
+    # Checked before the journals are read, so a malformed cite never reaches a path.
+    return _Candidate(
+        _checked(tree, theme_id), last_round, revision, written, unchanged
+    )
+
+
+def _checked_round(
+    theme_id: str, answers: list[dict], base_dir: Path
+) -> tuple[RoundCheck, QuestionTree | None]:
+    """What ``answer`` gives back before it saves, and the tree it would save.
+
+    The tree is ``None`` when a violation refuses the round, and ``written`` is
+    then empty. The one path to the violations of an answer, written or not, so
+    ``check_draft`` reports what a write would.
+    """
+    candidate = _candidate(theme_id, answers, base_dir)
+    being_written = {w["node_id"] for w in candidate.written}
+    violations = [
+        reported(v)
+        for v in (check_tree(candidate.tree, base_dir) if being_written else [])
+        if v.node_id in being_written
+    ]
+    check = RoundCheck(
+        round=candidate.round,
+        root_revision=candidate.root_revision,
+        written=[] if violations else candidate.written,
+        unchanged=candidate.unchanged,
+        violations=violations,
+    )
+    return check, None if violations else candidate.tree
 
 
 def _append_round(
-    tree: QuestionTree, entries: list[_AnswerEntry]
+    tree: QuestionTree, entries: list[AnswerDraft]
 ) -> tuple[list[dict], list[str]]:
     """Append the next round to *tree* in place; return what was written and what was not."""
     names = [entry.node_id for entry in entries]
@@ -569,12 +654,9 @@ def changes(
     tree as that call would leave it: what a skill shows before it writes
     (ADR-0069). The answers are not checked against the journal here.
     """
-    tree = load_tree_model(theme_id, base_dir)
-    if answers is not None:
-        entries = TypeAdapter(list[_AnswerEntry]).validate_python(answers)
-        _append_round(tree, entries)
-        tree = _checked(tree, theme_id)
-    return changes_of(tree)
+    if answers is None:
+        return changes_of(load_tree_model(theme_id, base_dir))
+    return changes_of(_candidate(theme_id, answers, base_dir).tree)
 
 
 def _required(args: argparse.Namespace, name: str) -> str:
@@ -673,7 +755,12 @@ _COMMANDS: dict[str, tuple[_Handler, bool]] = {
         False,
     ),
     "revise-root": (lambda a, base, p: revise_root(a.theme, base_dir=base, **p), True),
-    "answer": (lambda a, base, p: answer(a.theme, base_dir=base, **p), True),
+    "answer": (
+        lambda a, base, p: (check_draft if a.dry_run else answer)(
+            a.theme, base_dir=base, **p
+        ),
+        True,
+    ),
     "get": (_get, False),
     "position": (_position, False),
     "handover": (lambda a, base, p: handover(a.theme, base_dir=base), False),
@@ -700,6 +787,7 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--node", default=None)
     parser.add_argument("--design", default=None)
     parser.add_argument("--with-answers", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     base = resolve_base_dir(Path(args.base_dir))
     handler, takes_payload = _COMMANDS[args.command]
@@ -707,6 +795,10 @@ def _main(argv: list[str] | None = None) -> int:
     try:
         if args.with_answers and args.command != "changes":
             raise ValueError("--with-answers goes with changes only")
+        if args.dry_run and args.command != "answer":
+            raise ValueError(
+                "--dry-run goes with answer only: no other command checks without writing"
+            )
         payload = read_payload() if takes_payload else {}
         if args.command not in ("create", "render") and args.theme is None:
             raise ValueError(f"--theme is required for {args.command}")

@@ -118,7 +118,10 @@ class TestResultsNoAnswerAboveRestsOnAreAskedBeforeTheAnswersAreWritten:
     def test_the_question_is_asked_before_the_first_answer_is_sent(self) -> None:
         write = reflection_section("### Step T3: ")
         assert OFFER in write
-        assert write.index(OFFER) < write.index("| tree_io answer")
+        assert write.index(OFFER) < write.index("#### Send the answers")
+        # The call that writes is shown only where the answers are sent.
+        assert "| tree_io answer --theme" not in write
+        assert "| tree_io answer --theme" in reflection_section("#### Send the answers")
 
     def test_the_question_is_asked_once_in_a_reflection(self) -> None:
         offer = unwrap(_offer())
@@ -168,10 +171,7 @@ class TestResultsNoAnswerAboveRestsOnAreAskedBeforeTheAnswersAreWritten:
     def test_the_offer_never_says_cite_event_or_node_below(self) -> None:
         # Every Japanese run of the offer is text the analyst reads.
         shown = " ".join(re.findall(r"[぀-ヿ一-鿿「」、。（）]+", _offer()))
-        assert (
-            "件を、上に並べた答えの根拠に足して、答えの文をこちらで書いてよいですか。"
-            in shown
-        )
+        assert "この文で、答えを書いてよいですか。" in shown
         for inner in ("引用", "出来事", "下の論点"):
             assert inner not in shown
 
@@ -246,3 +246,38 @@ class TestThePresentationReadsWhatChangedFromTheTree:
     def test_the_reference_lists_the_changes_command(self) -> None:
         reference = reflection_section("## tree_io / tree_check Reference")
         assert table_row(reference, "`tree_io changes --theme T`")[1]
+
+
+class TestEvidenceAndSentencesAreDecidedInOneQuestion:
+    """Epic 37, US-2 AC 1 and AC 4: one question, two stops, only confirmed results."""
+
+    def test_the_view_the_results_the_overstated_and_the_draft_are_parts_of_one_question(
+        self,
+    ) -> None:
+        parts = re.findall(r"^\d\. \*\*([^*]+)\*\*", _offer(), re.MULTILINE)
+        for part in ("The view", "Recommended", "Overstated", "The draft"):
+            assert part in parts
+        assert parts.count("The question") == 1
+        assert parts[-1] == "The question"
+
+    def test_taking_the_recommendation_stops_the_analyst_twice(self) -> None:
+        assert re.search(
+            r"(?i)an analyst who takes the recommendation as it stands is stopped twice"
+            r" before the answers are written, for the view and for this question, when"
+            r" the view passes the check",
+            unwrap(_offer()),
+        )
+
+    def test_a_statement_on_a_result_the_analyst_took_out_leaves_the_draft(
+        self,
+    ) -> None:
+        offer = unwrap(_offer())
+        assert re.search(
+            r"(?i)a statement that rests on a result the analyst took out leaves the"
+            r" draft",
+            offer,
+        )
+        assert re.search(
+            r"(?i)never cite a result from below that the analyst did not confirm",
+            offer,
+        )

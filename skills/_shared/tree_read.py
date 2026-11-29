@@ -15,7 +15,7 @@ Writes go through ``tree_io``, which also carries the CLI for these reads.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -54,7 +54,12 @@ from skills._shared.theme_report import (
     ThemeReport,
     render_report,
 )
-from skills._shared.tree_changes import answer_changes, cited_above, uncited_below
+from skills._shared.tree_changes import (
+    answer_changes,
+    cited_above,
+    statement_change,
+    uncited_below,
+)
 from skills._shared.tree_check import (
     CitedEvent,
     Violation,
@@ -183,6 +188,17 @@ def changes_of(tree: QuestionTree) -> dict[str, Any]:
     }
 
 
+def statement_changes_of(
+    tree: QuestionTree, node_ids: Sequence[str]
+) -> list[dict[str, Any]]:
+    """What the last answer of each of *node_ids* changed, statement by statement.
+
+    *tree* need not be the one on disk: ``tree_io answer --dry-run`` passes the
+    tree it would save, and shows the analyst nothing else (ADR-0075).
+    """
+    return [_as_json(statement_change(tree.node(node_id))) for node_id in node_ids]
+
+
 def _as_json(entry: BaseModel) -> dict[str, Any]:
     return cast(dict[str, Any], _view_where_marked(entry.model_dump(mode="json")))
 
@@ -264,11 +280,14 @@ def position(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> dict:
       the nodes with no design made on them since the decision. A finished
       analysis on another node waits: the round is reflected on as one.
     - ``closed``: the last decision closed the walk at ``node_id``, and no
-      design was made on it since.
+      design was made on it since. ``closed_with_node_ids`` are the other
+      nodes the walk held, which stopped with it.
 
     Beside the state: ``node_id`` and ``decision``, the last decision;
     ``node_ids``, every node it names, its own first; ``undesigned_node_ids``,
     those with no design made since the decision (none after a ``close``);
+    ``closed_with_node_ids``, the nodes a ``close`` stopped beside its own
+    (none for another decision);
     ``nodes``, for each of
     them in that order, every design linked there with its analysis stage.
     """
@@ -310,6 +329,7 @@ def position(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> dict:
         "decision": decision.model_dump(mode="json"),
         "design_ids": design_ids,
         "undesigned_node_ids": undesigned,
+        "closed_with_node_ids": tree.closed_with(decision),
         "nodes": [
             {"node_id": node.id, "designs": _with_stages(node.design_ids, stages)}
             for node in named
@@ -622,6 +642,9 @@ def _theme_report(
         designs=designs,
         sources=sources,
         decision=tree.decisions[-1] if tree.decisions else None,
+        closed_with=tuple(tree.closed_with(tree.decisions[-1]))
+        if tree.decisions
+        else (),
         records=records,
     )
 

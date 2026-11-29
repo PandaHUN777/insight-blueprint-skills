@@ -25,23 +25,97 @@ def skill_text(skill: str) -> str:
     )
 
 
-def skill_section(skill: str, heading: str) -> str:
-    """The body under ``heading``, read from the reference file that holds it, else SKILL.md.
+# (skill, reference file, the file that points to it, the heading of the pointer)
+MOVED = [
+    ("analysis-auto", "handover.md", "SKILL.md", "### Step 3H:"),
+    ("analysis-auto", "execution-brief.md", "SKILL.md", "### Step 3H:"),
+    ("analysis-reflection", "design-reflection.md", "SKILL.md", "## Design Reflection"),
+    ("analysis-reflection", "theme-reflection.md", "SKILL.md", "## Theme Reflection"),
+    (
+        "analysis-reflection",
+        "computation-check.md",
+        "references/design-reflection.md",
+        "### Step 2:",
+    ),
+    (
+        "analysis-reflection",
+        "theme-answers.md",
+        "references/theme-reflection.md",
+        "### Step T3:",
+    ),
+    (
+        "analysis-reflection",
+        "theme-write.md",
+        "references/theme-answers.md",
+        "#### Send the answers",
+    ),
+]
 
-    A moved part leaves its heading in SKILL.md with a pointer under it, so the reference
-    is read first. ``heading`` must name one heading line: ``### Step 3`` would match both
-    ``### Step 3:`` in SKILL.md and ``### Step 3H:`` in a reference, and is refused.
+# The references a step points to from inside its own text: the step keeps its heading
+# and its words, so its file is no pointer and the reference need not hold the heading.
+IN_STEP = {
+    ("analysis-auto", "execution-brief.md"),
+    ("analysis-reflection", "computation-check.md"),
+}
+
+
+def _heading_line(text: str, heading: str) -> str | None:
+    return next(
+        (
+            line
+            for line in text.splitlines()
+            if line.startswith("#") and line.startswith(heading)
+        ),
+        None,
+    )
+
+
+def held_section(
+    texts: dict[str, str], pointers: set[tuple[str, str]], heading: str
+) -> str:
+    """The body under ``heading`` from the one file of ``texts`` that holds the part.
+
+    ``texts`` maps a file of the skill (``SKILL.md``, ``references/x.md``) to its text.
+    ``pointers`` are the (file, heading) pairs that hold a pointer to a part moved with
+    its heading: such a file is never read, so a part that lost its heading is refused.
+    ``heading`` must name one heading line: ``### Step 3`` would match both
+    ``### Step 3:`` and ``### Step 3H:``.
     """
-    texts = [p.read_text(encoding="utf-8") for p in references(skill)]
-    texts.append(_read_skill(skill))
-    matched = {
-        line
-        for text in texts
-        for line in text.splitlines()
-        if line.startswith("#") and line.startswith(heading)
+    lines = {
+        file: line
+        for file, text in texts.items()
+        if (line := _heading_line(text, heading))
     }
-    assert len(matched) <= 1, f"{heading!r} names several headings: {sorted(matched)}"
-    for text in texts:
-        if any(line.startswith(heading) for line in text.splitlines()):
-            return section(text, heading)
-    raise AssertionError(f"{skill} has no heading that starts with {heading!r}")
+    assert len(set(lines.values())) <= 1, (
+        f"{heading!r} names several headings: {sorted(set(lines.values()))}"
+    )
+    assert lines, f"no heading starts with {heading!r}"
+    parts = [
+        file
+        for file, line in lines.items()
+        if not any(
+            file == where and line.startswith(prefix) for where, prefix in pointers
+        )
+    ]
+    assert parts, f"only its pointer holds {heading!r}: {sorted(lines)}"
+    assert len(parts) == 1, f"{heading!r} is held by several files: {sorted(parts)}"
+    return section(texts[parts[0]], heading)
+
+
+def skill_section(skill: str, heading: str) -> str:
+    """The body under ``heading``, read from the file of the skill that holds the part.
+
+    A moved part leaves its heading with a pointer under it, in SKILL.md or in another
+    reference (Story 37.1). ``MOVED`` names those pointers, so the part is read from the
+    other file, however long the pointer is.
+    """
+    texts = {
+        f"references/{p.name}": p.read_text(encoding="utf-8") for p in references(skill)
+    }
+    texts["SKILL.md"] = _read_skill(skill)
+    pointers = {
+        (pointing, prefix)
+        for s, name, pointing, prefix in MOVED
+        if s == skill and (s, name) not in IN_STEP
+    }
+    return held_section(texts, pointers, heading)
