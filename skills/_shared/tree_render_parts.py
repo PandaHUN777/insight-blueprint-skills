@@ -43,13 +43,12 @@ from skills._shared.tree_check import CitedEvent, Violation
 from skills._shared.tree_words import (
     HEARD_RESULT_WORD,
     HEARD_WORD,
-    KIND_WORDS,
     RESULT_WORD,
     Mark,
     left_as_written,
     mark_text,
     reflection,
-    view_mark,
+    statement_text,
 )
 
 
@@ -66,6 +65,7 @@ class DesignSummary:
     stage: AnalysisStage
     comments_after_analysis: int = 0  # review comments of the result review
     stop_reason: str | None = None  # as DesignNote.stop_reason
+    not_used_reason: str | None = None  # as DesignNote.not_used_reason
     asks: tuple[str, ...] = ()  # as DesignNote.asks
     check: NoteCheck = field(default_factory=NoteCheck)  # as DesignNote.check
 
@@ -85,6 +85,7 @@ class DesignSummary:
             stage=note.stage,
             comments_after_analysis=comments_after_analysis(note.reviews),
             stop_reason=note.stop_reason,
+            not_used_reason=note.not_used_reason,
             asks=note.asks,
             check=note.check,
         )
@@ -267,11 +268,12 @@ def result_lines(context: Context, event_id: str) -> list[Html | str]:
 
 
 def statement_item(statement: AnswerStatement, *tail: str) -> Html:
+    kind, mark, said = statement_text(statement)
     return el(
         "li",
-        el("span", KIND_WORDS[statement.kind][0], class_="kind"),
-        el("span", mark, class_="view") if (mark := view_mark(statement)) else None,
-        f" {statement.text}",
+        el("span", kind, class_="kind"),
+        el("span", mark, class_="view") if mark else None,
+        f" {said}",
         *tail,
     )
 

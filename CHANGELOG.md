@@ -7,6 +7,112 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **What was decided, after writing; the next decision in the same reply; a page to upload without what is
+  said.** Once a round is confirmed, the page keeps the way to say the confirmed answer, with the expected
+  questions and what cannot be said yet, until the next proposal, and `tree_io chat` says the answer to the
+  subject in full, the count of changed statements of each question below, and every statement said less
+  than before or taken out. The agent may add one connected answer with `tree_io join`, kept only when it
+  passes the check of the subject's statements. The strength screen takes the next decision (深める,
+  親に戻る, 区切る, or まだ決めない) with its reason; it is written after the answers, and `tree_io confirm`
+  says `decided` so that a rerun writes it once. `tree_io render --upload` writes the page `/tree-upload`
+  sends, with no spoken line, expected question or warning (Epic 38 US-8).
+- **The statements of before, folded, and looked at again only for a reason.** The strength screen folds
+  the statements of the subject the round does not change, with their count, and each can be taken out of
+  the answer (`答えから外す`); nothing leaves the answer unless the analyst says so. A statement the subject
+  left undetermined is offered again once the question it names is analysed (`tree_io changes` lists them
+  under `analysed_since`, and `tree_io propose` refuses a proposal that leaves one out), and a claim that
+  seems to say more than its records is offered with the reason. Both may be left unchosen, and then stay as
+  they are. The question that asked whether to keep, weaken or drop such a claim is gone. `tree_io confirm`
+  and the reply of `tree_io chat` take `removed` (Epic 38 US-7).
+- **What to say to the customer, beside what goes on record.** A proposal now holds how each choice of a
+  sentence is spoken (`spoken`), how each statement the round keeps is spoken (`spoken_kept`), up to five
+  expected questions answered for each choice of the sentence they bear on, and what the results cannot say
+  yet, each with how to find out. `tree_io propose` checks every such line as a statement that cites its
+  records and names the field of a line that fails. The page and the chat show the spoken words right under
+  the statements, then the answer to the subject as it is spoken, then the expected questions. Choosing 言える
+  for a sentence an item bears on shows a warning on the proposal line; it never stops the confirmation. A
+  statement that cites a result against the hypothesis of its design says so again (ADR-0076) (Epic 38 US-6).
+- **Choosing the strength in the chat, for an analyst who cannot open the page.** `tree_io chat --theme T`
+  says the sentences of the strength screen from the same values the page shows, and the shape of the reply;
+  `--with-reply` says the proposal from the records once the analyst has chosen, and gives the reply as
+  `tree_io confirm` takes it. A figure is sent only when the analyst names its number, after its path and
+  where it goes are said (Epic 38 US-5).
+- **The proposal of a round, and the section of the tree page where the analyst chooses how far to say
+  each sentence.** `tree_io propose` writes `.insight/themes/{theme}_proposal.yaml`: the sentences of the
+  answer to the subject that change, each with what it would write for 言える, 示唆まで and まだ言えない. Every
+  choice goes through the check of `answer --dry-run`, and nothing is written when one fails. A sentence
+  that cites an analysis testing a hypothesis without a verdict holds no 言える. `tree_io render` shows the
+  section while the proposal is of the current round: the analyst presses a choice per sentence, may set
+  an analysis aside with a reason, may take a choice back by pressing it again, and gathers the choices
+  into one text to paste into the chat. Where a review of a result is advised, 先にレビューを受ける holds
+  every other choice and gathers only the request for the review. Nothing
+  is written to the tree yet (#354).
+- **A sentence of the answer to the subject can hold how far the analyst chose to say it.** A `claim`
+  statement of the root question takes `strength`: `stated` or `suggested`. A statement of any other
+  kind, or of a question below the subject, is refused with one. A tree saved without the key reads
+  and is written back as it was, and a statement without a strength is shown without a word for it.
+  `tree_io answer` and `--dry-run` refuse a `stated` claim that cites an analysis testing a hypothesis
+  which is neither supported nor rejected (`stated-without-verdict`, with a `fix`). A change of
+  strength alone is written as a new reflection round. `statement_changes` names it in `changed`
+  (`strength_added`, `strength_removed`, `strength_changed`) and lists in `weakened` the claims the
+  draft says less strongly, with the statement that took their place. `tree_io changes` and the
+  table of what an answer changed list the same words said at another strength as `reworded`. The report and the tree page
+  end a marked sentence with （言える） or （示唆まで）
+  ([ADR-0079](docs/adr/0079-an-answer-statement-holds-the-strength-the-analyst-chose.md)).
+
+- **The result of an analysis can be set aside as not used yet, with a reason.** `design_io not-used-yet
+  --id {design_id}` writes the reason to the journal of the analysis under the mark `not_used_yet`, and
+  refuses an empty reason. Only an analysis waiting for its reflection, or one already set aside,
+  takes the mark. The analysis is then at the stage `not_used_yet` until it ends or an event other
+  than a hearing is written to its journal after the mark, which is read as a new result and puts it
+  back to waiting for its reflection. It is not over: its question is not analyzed, but `tree_io
+  position` no longer waits for it, so the round ends and the next decision can be taken. The tree
+  page and the analysis note show the stage as まだ使わない with the reason, and `design_io stage`
+  returns `not_used_yet` with `not_used_reason`. The pre-write hook refuses a hand write that adds,
+  changes or removes the mark
+  ([ADR-0080](docs/adr/0080-an-analysis-not-used-yet-keeps-its-reason-and-does-not-hold-the-walk.md)).
+
+- **One confirmation writes the answers the analyst chose.** `tree_io confirm --theme {theme}` takes the
+  reply to the screen (`round`, a choice for each sentence, the analyses set aside, the analyst's view),
+  builds the answer to the subject from the proposal, leaves out every statement that cites an analysis
+  set aside, checks the answers as `tree_io answer` does, appends them as one reflection round and records
+  the choices in the proposal. It refuses a reply to another round, a sentence without a choice, and an
+  answer resting on an analysis under review. The same reply again adds no round. `--dry-run` writes
+  nothing. `tree_io position` now also returns `ask_first`, the analyses whose ending is asked before the
+  screen (a confirmation with a result, an analysis whose check of the computation found a difference),
+  and `screen`, whether the screen is shown now (#353,
+  [ADR-0078](docs/adr/0078-the-theme-reflection-asks-the-strength-of-each-sentence-on-one-screen.md)).
+- **A round that changes no sentence of the subject still ends.** A proposal may hold no sentence when
+  only answers below the subject change: the screen then offers no choice of strength, lays out the
+  answers below with the analyses to set aside, and the confirmation writes them with `choices` `{}`.
+  A proposal with no sentence and no answer below is refused. When the drafts change nothing, the
+  reflection shows no screen, ends the explorations whose result waited and says so with the way to
+  each analysis note. The proposal holds `decisions`, how many decisions the tree held when it was
+  written, so a confirmation that wrote no answer is not read as the confirmation of the next decision
+  (#353).
+
+### Changed
+
+- **Every question of the reflection says first what it decides.** Each question `/analysis-reflection`
+  and the hand-over of `/analysis-auto` ask the analyst is now a template that says what is decided,
+  what is laid out and what answering does before it asks (ADR-0077, ADR-0082). The gate table of
+  `/analysis-auto` says where the theme reflection stops: one reply on the screen for the strengths and
+  the next decision, and a read-back only before writing a decision whose reason cites a record, or the
+  analyst's view. A tree with no decision yet is sent to `/analysis-framing` at the start of the theme
+  reflection. The test run ends with the number of skill files whose questions are not shaped yet.
+- **The theme reflection asks on one screen, and an exploration of the walk is no longer asked how it
+  ends.** The question for the analyst's view and the question before writing gave way to the screen of
+  the tree page: the reflection writes the proposal, shows the page, and takes the text the page gathers.
+  Until that reply nothing but the proposal changes. The confirmation then writes the marks of the
+  analyses set aside, the answers, and ends every exploration of the round whose result waited, as
+  `explored`. `/analysis-auto` stops before the screen only for a confirmation and for an analysis whose
+  check found a difference. The question about an earlier sentence that seems to say more than its
+  evidence is still asked before the proposal is written (#353).
+- **The theme reflection is read stage by stage.** Its reference files are split into reading, drafting,
+  asking, writing, presenting and deciding; what it does is unchanged (#350).
+
 ## [0.24.0] - 2026-11-29
 
 ### Added

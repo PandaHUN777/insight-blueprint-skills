@@ -84,6 +84,7 @@ flowchart TD
   現時点の答えは `tree_io answer` で書く。`tree_io answer` は書く前にツリーの検査を呼び、違反があれば何も書かない。
   `tree_io answer --dry-run`（下書きの検査、`check_draft`）は、同じ入力を同じ関数で検査し、論点ツリーを書かない。違反は、書こうとして拒まれるときと同じものが出る。違反が0件のときだけ、書くことになる論点のうち文が変わる論点ごとの文の変化（`StatementChange`）を返す。文の変化は保存せず、`tree_changes` が候補の論点ツリーから導く。分析者に書く前に見せる答えの下書きの文は、この出力からだけ取る（[ADR-0073](adr/0073-a-checked-draft-may-be-shown-before-it-is-written.md)、[ADR-0075](adr/0075-answer-dry-run-checks-without-writing-and-gives-what-is-shown.md)）。
   答えの文は分析者の見立ての印（`analyst_view`）を持てる。印のある文も同じ検査を受け、書いた答えの印は後から変えられない（[ADR-0068](adr/0068-an-answer-statement-may-be-the-analysts-view.md)）。
+  主題の「これまでわかっていること」の文は強さの印（`strength`。言える `stated`、示唆まで `suggested`）を持てる。論点の答えの文と、ほかの種類の文が印を持つ論点ツリーは、型が拒む。印の無い文は印の無いまま読む。「言える」の文が引用する、仮説を判定する分析設計は、状態が `supported` か `rejected` でなければならず、破る答えはツリーの検査が拒む（`stated-without-verdict`）。規則は `tree_check.designs_without_verdict` の1か所にある。強さだけが変わる文も新しい振り返りの回として書く。文の変化は、強さの変化を `changed` に、前の回より弱まった文を `weakened` に返す。答えの変化は、強さだけが変わった文を `reworded` に数える（[ADR-0079](adr/0079-an-answer-statement-holds-the-strength-the-analyst-chose.md)）。
   論点ツリーの決定は `tree_io decide` で書く。決定が理由の根拠にした出来事を引用していれば、書く前にツリーの検査を呼び、違反があれば何も書かない。引用を持たない決定は検査しない（[ADR-0058](adr/0058-a-tree-decision-may-cite-the-events-behind-its-reason.md)）。
   進捗は項目に無いので、保存できない。結んだ分析設計の状態から進捗を導く規則は `QuestionTree.progress` にあり、ページ・`tree_io progress`・レポートがこれを呼ぶ。ファイルを読んで渡すのは `tree_read` で、CLI は `tree_io progress` である。
   答えの変化、上の論点での引用、引用していない下の結果も項目に無く、保存しない。`tree_changes` が論点ツリーだけから導き、`tree_io render` の表示に出す。同じ値を `tree_io changes` が JSON で返す（[ADR-0056](adr/0056-answer-changes-are-derived-from-cites-and-shown-on-both-cards.md)）。
@@ -191,7 +192,8 @@ insight-blueprint-skills/          ← リポジトリルート（＝ plugin 配
 │   └── {id}_revision.yaml          # /analysis-revision の修正追跡
 ├── themes/
 │   ├── {theme_id}_tree.yaml        # 論点ツリーの正本。tree_io が書く（pre-write hook が検証）
-│   └── {theme_id}_tree.html        # 論点ツリーの表示。下にテーマの分析設計ごとの分析ノートを並べた1ファイル。tree_io render が作る生成物
+│   ├── {theme_id}_tree.html        # 論点ツリーの表示。下にテーマの分析設計ごとの分析ノートを並べた1ファイル。tree_io render が作る生成物
+│   └── {theme_id}_tree_upload.html # /tree-upload が送るページ。話す言葉・想定問答・まだ言えないことを持たない。tree_io render --upload が作る生成物
 ├── notes/
 │   └── {design_id}.html            # 論点ツリーの無いテーマの分析ノート（単独のページ）。tree_io render --design が作る生成物
 ├── catalog/
@@ -422,8 +424,8 @@ sequenceDiagram
             opt 分析者が、分析を1つ止めると言った
                 D->>IO: design_io stop（止めた理由。分析設計の状態は変えない）
             end
-            D->>U: 【KEEP】戻った分析の終え方を、まとめて聞く
-            D->>IO: 分析設計ごとに conclude と design_io transition（terminal status、順に）
+            D->>U: 【KEEP】戻った分析のうち、検証の分析と、計算の点検に食い違いがある分析の終え方を、まとめて聞く
+            D->>IO: その分析設計ごとに conclude と design_io transition（terminal status、順に）
             D->>IO: tree_io render
         end
 
@@ -460,10 +462,13 @@ sequenceDiagram
             D->>U: 【KEEP】実行前に承認要求
         end
 
-        D->>U: 【KEEP】/analysis-reflection {design_id} で結論（探索は `explored` で終え、検証は判定で終える。検証仮説を直すときは派生の分析設計を作る）+ terminal 遷移
-        Note over D,FS: /analysis-reflection {theme_id}（テーマを横断した振り返り）
-        D->>IO: tree_io answer（検査を通るまで書かない）→ tree_check → candidates / candidate → render
-        D->>U: 【KEEP】論点ツリーの HTML のパスを示し、論点ツリーの決定（深める・親に戻る・区切る、次の論点、理由）か主題そのものを見直すかと、聞いてきた答えを聞く
+        D->>U: 【KEEP】/analysis-reflection {design_id} で結論（検証の分析と、計算の点検に食い違いがある分析だけ。検証は判定で終える。検証仮説を直すときは派生の分析設計を作る。ほかの探索は終え方を聞かず、確定の後に `explored` で終える）+ terminal 遷移
+        Note over D,FS: /analysis-reflection {theme_id}（テーマを横断した振り返り。tree_io position の screen が true のとき）
+        D->>IO: tree_io propose（この回の案。検査を通るまで書かない）→ render（強さを選ぶ節）
+        D->>U: 【KEEP】論点ツリーの HTML のパスを示し、主題への答えの文ごとに、どこまで言い切るかと、次に調べる論点を選んでもらう（まとめた文を受ける。ページを開けないときは tree_io chat の文をそのまま出し、強さを言った後に tree_io chat --with-reply で案を出す。図は番号を言われた1枚だけを会話に出す）
+        D->>IO: design_io not-used-yet（まだ使わない分析）→ tree_io confirm（検査を通るまで書かない）→ design_io transition（この回の探索を explored に）→ tree_io decide（返事が次に調べる論点を決めたとき）→ tree_io join（つないだ答え。検査を通ったときだけ持つ）
+        D->>IO: tree_check → candidates / candidate → render → tree_io chat（書いた後に言うこと）
+        D->>U: 【KEEP】論点ツリーの HTML のパスを示し、論点ツリーの決定（深める・親に戻る・区切る、次の論点、理由）か主題そのものを見直すかと、聞いてきた答えを聞く（画面で答えた回は決定を聞き直さず、聞いてきた答えを1行で促す）
         D->>IO: tree_io hear / decide / render
         D->>IO: tree_io position（次の巡回の現在地）
 
@@ -496,8 +501,8 @@ sequenceDiagram
 止めた分析は再開せず、状態も変えない。
 
 再開する所は `tree_io position` が導く。最新の論点ツリーの決定が指す全部の論点（次に調べる論点と一緒に任せた論点）を読み、
-終わっていない分析設計が1つでもあれば `in_progress`、決定が指す論点のどれかに決定より後の分析設計が無ければ `not_started`（`undesigned_node_ids` がその論点を並べる）、どれにもあって、どれも終わったか止めたなら `concluded` になる。
-止めた分析は再開しないので、巡回を待たせない。`position` は論点ごとに、結んだ分析設計とその分析の段階も返す（[ADR-0061](adr/0061-a-tree-decision-may-hand-over-several-questions-and-the-stage-is-derived.md)）。最後の決定が区切る決定で、その後に分析設計を起こしていなければ `closed` になる。区切る決定は論点を1つ指し、前の決定が一緒に指した論点も区切る。`position` はその論点を `closed_with_node_ids` で返す。
+終わっていない分析設計が1つでもあれば `in_progress`、決定が指す論点のどれかに決定より後の分析設計が無ければ `not_started`（`undesigned_node_ids` がその論点を並べる）、どれにもあって、どれも終わったか、止めたか、まだ使わないなら `concluded` になる。
+止めた分析は再開しないので、巡回を待たせない。まだ使わない分析も、巡回を待たせない。終わってはいないので、それを結んだ論点は分析済みにならない（[ADR-0080](adr/0080-an-analysis-not-used-yet-keeps-its-reason-and-does-not-hold-the-walk.md)）。`position` は論点ごとに、結んだ分析設計とその分析の段階も返す（[ADR-0061](adr/0061-a-tree-decision-may-hand-over-several-questions-and-the-stage-is-derived.md)）。決定があるときは、強さを選ぶ画面の前に終え方を1つずつ聞く分析（`ask_first`）と、画面をいま出すか（`screen`）も返す（[ADR-0078](adr/0078-the-theme-reflection-asks-the-strength-of-each-sentence-on-one-screen.md) の 9・10）。最後の決定が区切る決定で、その後に分析設計を起こしていなければ `closed` になる。区切る決定は論点を1つ指し、前の決定が一緒に指した論点も区切る。`position` はその論点を `closed_with_node_ids` で返す。
 
 ## Domain Model
 
@@ -770,12 +775,82 @@ classDiagram
         text
         cites
         analyst_view
+        strength
     }
     class StatementKind {
         <<enumeration>>
         claim
         undetermined
         weakening
+    }
+    class Strength {
+        <<enumeration>>
+        stated
+        suggested
+    }
+    class AnswerDraft {
+        <<Value Object>>
+        node_id
+        statements
+    }
+    class RoundProposal {
+        <<Aggregate Root>>
+        theme_id
+        round
+        decisions
+        answers
+        left_out
+        review_advised
+        chosen
+        spoken_kept
+    }
+    class SpokenKept {
+        <<Value Object>>
+        text
+        spoken
+    }
+    class ExpectedQuestion {
+        <<Value Object>>
+        question
+        bears_on
+        answers
+        cites
+    }
+    class NotYet {
+        <<Value Object>>
+        text
+        how_to_find_out
+        cites
+        bears_on
+    }
+    class ProposedSentence {
+        <<Entity>>
+        replaces
+        proposed_strength
+        reason
+        raised_for
+    }
+    class RaisedFor {
+        <<Value Object>>
+        kind
+        why
+    }
+    class RaisedKind {
+        <<enumeration>>
+        analysed_since
+        says_more
+    }
+    class StrengthVariant {
+        <<Value Object>>
+        choice
+        statements
+        spoken
+    }
+    class StrengthChoice {
+        <<enumeration>>
+        stated
+        suggested
+        undetermined
     }
     class AimKind {
         <<enumeration>>
@@ -812,6 +887,7 @@ classDiagram
         running
         awaiting_confirmation
         stopped
+        not_used_yet
         awaiting_reflection
         finished
     }
@@ -822,6 +898,7 @@ classDiagram
         result_on_record
         asks
         stop_reason
+        not_used_reason
         +of(status, events, started_at)
         +takes_a_result
     }
@@ -876,6 +953,22 @@ classDiagram
     QuestionNode "1" *-- "0..1" NextCandidate
     Answer "1" *-- "1..*" AnswerStatement
     AnswerStatement --> StatementKind
+    AnswerStatement --> Strength : 0..1（主題の claim だけ）
+    AnswerDraft "1" *-- "1..*" AnswerStatement
+    RoundProposal "1" *-- "0..*" AnswerDraft : 論点の答えの案
+    RoundProposal "1" *-- "0..*" ProposedSentence
+    ProposedSentence "1" *-- "1..3" StrengthVariant
+    ProposedSentence --> StrengthChoice : proposed_strength
+    ProposedSentence --> RaisedFor : 0..1
+    RaisedFor --> RaisedKind
+    StrengthVariant --> StrengthChoice
+    StrengthVariant "1" *-- "1..*" AnswerStatement : 書くことになる文
+    RoundProposal "1" *-- "0..*" SpokenKept
+    RoundProposal "1" *-- "0..5" ExpectedQuestion
+    RoundProposal "1" *-- "0..*" NotYet
+    ExpectedQuestion --> ProposedSentence : bears_on（1つ）
+    NotYet --> ProposedSentence : bears_on（1つ以上）
+    RoundProposal ..> QuestionTree : 次の回の下書き
     QuestionTree "1" *-- "*" TreeDecision
     TreeDecision --> TreeDecisionKind
     TreeDecision ..> QuestionNode : node_id、with_node_ids
@@ -900,7 +993,7 @@ classDiagram
 | `DataSource` | 集約ルート | `type` は空でない open string（[ADR-0004](adr/0004-open-string-catalog-taxonomy.md)） |
 | `DomainKnowledge` | 集約ルート | 1つの `source_id` に属する。`category` は空でない open string |
 | `QuestionTree` | 集約ルート | 1テーマに1つ。主題（親を持たない論点）はちょうど1つで、その文は今の主題の版の問いと同じ。論点の親は同じツリーにあり、循環しない。主題の版は1から1ずつ増え、今の版より前の版は書き換えも削除もできない。結ぶ分析設計と発見元は同じテーマのもの。論点ツリーの決定は追記だけで、最初の決定は `start`。決定は次に調べる論点（`node_id`）に加えて、一緒に任せた論点（`with_node_ids`）を持てる。一緒に任せた論点はツリーにあり、互いにも `node_id` とも重ならず、`close` は持てない。種類は直前の決定が指した全部の論点を基準にし、`deepen` はそのどれかの中、`return` はそのどれの外、`close` はそのどれかを指す（[ADR-0061](adr/0061-a-tree-decision-may-hand-over-several-questions-and-the-stage-is-derived.md)）。論点ツリーの決定の引用（`cites`）は0個以上で、id の形は `{theme}-H{nn}-E{nn}`。引用を持たない保存済みの決定は空として読む（[ADR-0058](adr/0058-a-tree-decision-may-cite-the-events-behind-its-reason.md)）。モデルに無い項目を持てない（[epic-18](design/epic-18-question-tree.md)） |
-| `StageReading` | 値オブジェクト | 保存しない。`stage` は `AnalysisStage.of` と同じ規則で決まる。`asks` は確認待ちのときだけ、`stop_reason` は止めたときだけ持つ。`result_on_record` は段階に従わず、結果のレビューが分析設計を `in_review` に戻している間も真のままで、分析に入っていない分析設計では偽。`takes_a_result` は進行中か振り返り待ちで、かつ `analyzing` のときだけ真 |
+| `StageReading` | 値オブジェクト | 保存しない。`stage` は `AnalysisStage.of` と同じ規則で決まる。`asks` は確認待ちのときだけ、`stop_reason` は止めたときだけ、`not_used_reason` はまだ使わないときだけ持つ。`result_on_record` は段階に従わず、結果のレビューが分析設計を `in_review` に戻している間も真のままで、分析に入っていない分析設計では偽。`takes_a_result` は進行中か、振り返り待ちか、まだ使わないで、かつ `analyzing` のときだけ真 |
 | `Ask` | 値オブジェクト | 答えの付いていない分析者への確認1つ。`id` は答えが指す出来事の id |
 
 ### Python のクラスを持たないファイルの契約
@@ -955,6 +1048,7 @@ Epic の一覧と DesignDoc へのリンクは [PRD のロードマップ](PRD.m
 | Epic 35 | Question tree（`TreeDecision` が指す論点の並び、`tree_io position` と進捗が読む分析の段階、`tree_io render` の任せる前に読む節、`tree_check` が数えないもの）+ YAML I/O（`design_io` と `tree_io` の読んでから書くまでのロック、分析設計のデータの範囲、分析者への確認と止める命令）+ Skill layer（`/analysis-auto` のまとめて任せる流れ） |
 | Epic 36 | Question tree（`AnswerStatement` の分析者の見立ての印、`tree_io changes` が返す前の回に見せた結果）+ YAML I/O（`design_io check` と計算の点検の記録）+ Skill layer（`/analysis-reflection` の読みを先に聞く問いと根拠の推奨、読む前の計算の点検、`/analysis-review` の結果のレビューの観点、`/analysis-auto` と `/analysis-reflection` の参照ファイル） |
 | Epic 37 | Question tree（`tree_io answer --dry-run` と、文ごとの前と後）+ Skill layer（`/analysis-reflection` の、答えを書く前の問いに並べる答えの下書きと、`contradicts` の結果を引く種類の決まり、入口と参照ファイルの長さ） |
+| Epic 38 | Question tree（答えの文の強さの印、この回の案、強さを選ぶ節、アップロード用のページ、レポートの強さの印）+ 分析の段階（「まだ使わない」）+ Skill layer（`/analysis-reflection` のテーマの振り返りの順と問い、`/analysis-auto` の巡回、`/tree-upload` が送るページ） |
 
 
 ## 参照

@@ -57,13 +57,13 @@ The whole point is *reduce friction, keep judgment*. The driver enforces:
 | design ④ charts | **confirm the planned `chart[]` specs (intent / type / x / y)** | auto-drafting chart specs from the direction |
 | check before handing over | **the designs of a round of several nodes, read side by side on the page: hand them over as they are, comment on a design, or leave a design out** — asked once for all of them (Step 3H) | drafting the designs, saving them `in_review`, linking them, rebuilding the page |
 | confirmation after handing over | **what a handed-over analysis cannot go on without changing: answer it, or stop that analysis** — asked for one analysis at a time, while the others go on (Step 3H) | rebuilding the page on every return, recording the answer, running premortem again |
-| endings | **how the analyses that came back end: the three questions of `/analysis-reflection` Step 3 for each design, and for a design whose computation differs from its design, whether it is read as it is or computed again** — asked once for all of them (Step 3H) | the check of the computation of each analysis as it comes back, the summary and 読むもの of each design, and after the reply the conclusions and the terminal transitions |
+| endings | **how the analyses of `ask_first` end (a confirmation, and an analysis whose check found a difference): the three questions of `/analysis-reflection` Step 3 for each of them, and for a design whose computation differs from its design, whether it is read as it is or computed again** — asked once for all of them (Step 3H) | the check of the computation of each analysis as it comes back, the summary and 読むもの of each design, and after the reply the conclusions and the terminal transitions |
 | review (optional) | **the verdict** (revision_requested vs approve) | running the critique itself |
 | premortem | **result is `HARD_BLOCK`/`HIGH`** → stop, surface the risk | running premortem; `LOW`/`MEDIUM` |
 | notebook | **non-allowlisted package / external comms beyond the declared source / other side-effects** | generate + run when premortem cleared AND it's declared-source read + allowlisted + local compute |
 | journal | — | auto-record the notebook verdict (observe/evidence/question) |
-| reflection | **この分析設計をどう終えるか (`/analysis-reflection` Step 3) + the terminal transition** — for a confirmation a verdict, more investigation or a derived design; for an exploration `explored` or more investigation, never a verdict | the check of the computation, presenting the evidence summary and the place of the design note (`/analysis-reflection` Step 2) |
-| theme reflection | **`/analysis-reflection {theme_id}` T3 + T7** | — |
+| reflection | **この分析設計をどう終えるか (`/analysis-reflection` Step 3) + the terminal transition** — for a confirmation a verdict, more investigation or a derived design; for an exploration `explored` or more investigation, never a verdict. Only for a design of `ask_first`: any other exploration ends at the theme reflection, unasked | the check of the computation, presenting the evidence summary and the place of the design note (`/analysis-reflection` Step 2) |
+| theme reflection | **one reply on the screen: 主題への答えをどこまで言い切るかの選択と次の決定** (`/analysis-reflection {theme_id}` T3). It stops once more only to read back, before anything is written, a decision whose reason cites a record, or the analyst's view. An answer heard from a person (T7) is asked, and the driver does not wait for it. After the reply, T7 asks the decision again only when it was refused; a decision the reply left open stays open. A round whose analyses were all stopped shows no screen: it stops at T1 (whether the answers stay) and at T7 (what was heard, and the decision) | — |
 | tree-upload | **the file to send as an Artifact** — asked by `/tree-upload` itself, at its approval gate; the driver adds no question of its own | starting `/tree-upload` when the analyst asks to hand the tree over |
 | catalog-register | **registering a data source** (external-data side-effect); unregistered source → stop | — |
 
@@ -124,6 +124,11 @@ tree_io position --theme LIB
    It prints a `state`, and with a decision the `node_id` it names, every node it names
    (`node_ids`), the `design_ids` in play, and in `nodes` each design on those nodes with its
    analysis `stage`. Never work the position out yourself from the tree file, the dates or the journals.
+   With a decision it also prints `ask_first`, the analyses whose ending is asked one by one
+   before the theme reflection (a confirmation whose result is on record, and an analysis
+   whose check of the computation found a difference), and `screen`, whether the theme
+   reflection shows its one question now. Never work out yourself which analysis is asked
+   first, or whether the screen is due.
    If it exits non-zero, show stderr and stop: a linked design is missing or unreadable, and
    the analyst has to fix it before the walk can go on.
 
@@ -132,8 +137,8 @@ tree_io position --theme LIB
 | `no_tree` | The theme has no question tree. stderr names the file it looked for: check that it is under this project's `.insight` | Step 2 |
 | `no_decision` | A tree without a first node to investigate: an earlier framing stopped halfway | Step 2, item 3 (`/analysis-framing` finishes it: 4c, "An unfinished tree") |
 | `not_started` | No design is unfinished, and `undesigned_node_ids` names the nodes of the latest decision with no design made on them since | Step 3, item 1 |
-| `in_progress` | `design_ids` are the unfinished designs on the nodes the decision names (`node_ids`); a stopped one is not unfinished | Step 3, by the `stage` of each of them (below) |
-| `concluded` | `design_ids` were made after the decision on its `node_ids`, and each is finished or stopped; the round lacks its theme reflection | Step 3, item 8 |
+| `in_progress` | `design_ids` are the unfinished designs on the nodes the decision names (`node_ids`); a stopped one is not unfinished, and neither is one whose result the analyst chose not to use yet (`not_used_yet`) | Step 3, by the `stage` of each of them (below) |
+| `concluded` | `design_ids` were made after the decision on its `node_ids`, and each is finished, stopped or `not_used_yet`; the round lacks its theme reflection | Step 3, item 8 |
 | `closed` | The analyst closed the walk at `node_id`, and no design was made on it since; `closed_with_node_ids` are the other nodes the walk held, which stopped with it | Step 3, item 1 |
 
    A decision that names more than one node (`node_ids`) makes the round one of several nodes:
@@ -149,7 +154,7 @@ tree_io position --theme LIB
 | `before_run` | Saved, and not run yet | **review** or **premortem** |
 | `running` | Moved into the analysis, with no result on record | **premortem** |
 | `awaiting_confirmation` | It asked the analyst something and waits for the answer | **confirmation** of Step 3H, then **premortem** |
-| `awaiting_reflection` | Its result is on record | **reflection** |
+| `awaiting_reflection` | Its result is on record | **reflection** when it is in `ask_first`; otherwise the check of item 7, then **theme reflection** once `screen` is true |
 
    With more than one unfinished design, carry the first and tell the analyst which ones wait.
 3. A `design_id` of a theme that has a tree is never asked about: carry that design, entering
@@ -159,11 +164,13 @@ tree_io position --theme LIB
    question of the round is for.
    - A round of one node: "論点ツリーの {node_id} から、design→premortem→notebook→journal→
      reflection→テーマを横断した振り返り の順に進める。意図と探索の問いか検証仮説の確定・コスト判定・
-     結論・論点ツリーの決定では止まる".
+     主題への答えをどこまで言い切るかの選択・論点ツリーの決定では止まる。検証の分析と、計算の点検に
+     食い違いがある分析は、その前に終わり方も聞く".
    - A round of several nodes: "論点 {node_ids} の分析設計をまとめて書く。書いた分析設計は論点ツリーの
      HTML の「分析を任せる前の確認」に横に並ぶので、1回読んで、任せるか、コメントするか、外すかを答えてほしい。
-     任せた分析は並べて走らせる。走っている分析から確認が来たら、そのつど答えてほしい。戻った分析の終わり方は
-     最後に1回でまとめて聞く。その後、テーマを横断した振り返りと論点ツリーの決定に進む".
+     任せた分析は並べて走らせる。走っている分析から確認が来たら、そのつど答えてほしい。戻った分析のうち、
+     検証の分析と、計算の点検に食い違いがある分析は、終わり方を先に1回でまとめて聞く。その後、テーマを
+     横断した振り返りで主題への答えをどこまで言い切るかを選んでもらい、論点ツリーの決定に進む".
    - For `closed` the analyst has not chosen the next nodes yet, so whether the round hands
      several of them over is not known: tell the plan of one node, and say that choosing
      several nodes hands them over together. Right after the analyst chooses several nodes
@@ -249,15 +256,20 @@ the round until the analyst closes the walk or says stop.
    (ADR-0027). If the methodology needs a non-allowlisted package, network egress beyond the
    declared source, or another side-effect, **stop** and get the user's go-ahead first.
 6. **journal**: the notebook step already records observe/evidence/question — no pause.
-7. **reflection**: run `/analysis-reflection {design_id}`; **pause at its third question,
-   この分析設計をどう終えるか**, and at the terminal transition. An exploration ends as
-   `explored` and is never asked for a verdict. Its Step 2 読むもの says what
-   the analyst reads; the driver adds no list of files of its own.
-8. **theme reflection**: run `/analysis-reflection {theme_id}`. Its Steps T3 and T7 are the
-   KEEP gates of the round. Everything T3 asks before it writes the answers belongs to that
-   one gate, however many replies it takes, and the driver adds no question of its own.
+7. **reflection**: only for a design of `ask_first` in `tree_io position`: run
+   `/analysis-reflection {design_id}`; **pause at its third question,
+   この分析設計をどう終えるか**, and at the terminal transition. Its Step 2 読むもの says what
+   the analyst reads; the driver adds no list of files of its own. An exploration that is
+   not in `ask_first` is not asked how it ends: run the check of its computation as that
+   Step 2 says, read `tree_io position` again, and go on to item 8, which ends it as
+   `explored` once the analyst has confirmed the answers (ADR-0078 9).
+8. **theme reflection**: when `screen` is true, or the `state` is `concluded`, run
+   `/analysis-reflection {theme_id}`. Its KEEP gate is the reply to the screen of T3, as
+   the **theme reflection** row of the gate policy says. Everything T3 asks before it
+   writes the answers belongs to that one gate, however many replies it takes, and the
+   driver adds no question of its own.
    Before that gate, show the path of the tree's HTML, so the analyst decides
-   with the tree in view. When the analyst chooses 主題そのものを見直す at that gate, the
+   with the tree in view. When the analyst chooses 主題そのものを見直す at Step T7, the
    reflection runs only 4c of `/analysis-framing {theme_id}`, a KEEP gate of its own. The
    round is not over then: after the revision the reflection asks the decision again at
    Step T7, and the walk goes on from that decision.

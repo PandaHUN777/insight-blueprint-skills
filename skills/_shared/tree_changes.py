@@ -6,16 +6,21 @@ module existed. The values are models only so that a command can dump them as
 JSON. The content of an event is not known here: ``tree_render`` pairs the ids
 with the events it was given.
 
-A change is told only by which events an answer cites and by the kind and text
-of the statements that cite them. A reworded sentence and a withdrawn one look
+A change is told only by which events an answer cites and by the kind, text and
+strength of the statements that cite them. A reworded sentence and a withdrawn one look
 the same from here, so no value says why something changed.
 
 ``statement_change`` tells the same two answers apart statement by statement
 (Epic 37, ADR-0075): what a draft keeps, adds, removes and rewords.
+
+``analysed_since`` is the one value here that needs more than the tree: the
+caller gives it the content of the question events and the nodes analysed.
 """
 
 from __future__ import annotations
 
+import re
+from collections.abc import Collection, Mapping
 from enum import StrEnum
 from itertools import pairwise
 from typing import Literal
@@ -28,6 +33,8 @@ from insight_blueprint.models.tree import (
     QuestionNode,
     QuestionTree,
     StatementKind,
+    Strength,
+    design_id_of,
 )
 
 
@@ -40,6 +47,20 @@ class ChangeKind(StrEnum):
     # The same words, with the mark of the analyst's view put on or taken off.
     view_changed = "view_changed"
     unchanged = "unchanged"
+
+
+class BelowChange(StrEnum):
+    """What a draft does to one statement of the current answer of a question below."""
+
+    first = "first"  # a statement of the first answer to the question
+    added = "added"
+    removed = "removed"
+    before = "before"  # a statement reworded, as it read
+    after = "after"  # the same statement, as the draft rewords it
+
+    def written(self) -> bool:
+        """Whether the statement is in the answer the draft writes."""
+        return self not in (BelowChange.removed, BelowChange.before)
 
 
 class EvidenceChange(BaseModel):
@@ -163,9 +184,15 @@ def _evidence_change(
     return EvidenceChange(event_id=event_id, kind=kind, before=before, after=after)
 
 
-def _said(statements: tuple[AnswerStatement, ...]) -> set[tuple[StatementKind, str]]:
-    """What the statements say, without their order and their other cites."""
-    return {(s.kind, s.text) for s in statements}
+def _said(
+    statements: tuple[AnswerStatement, ...],
+) -> set[tuple[StatementKind, str, Strength | None]]:
+    """What the statements say, without their order and their other cites.
+
+    How far a claim is said is part of what it says: a change of strength
+    alone has no kind of its own (ADR-0079 4).
+    """
+    return {(s.kind, s.text, s.strength) for s in statements}
 
 
 def _views(statements: tuple[AnswerStatement, ...]) -> set[tuple[str, bool]]:
@@ -175,7 +202,15 @@ def _views(statements: tuple[AnswerStatement, ...]) -> set[tuple[str, bool]]:
 
 # What a reworded pair differs in. The order here is the order of ``Reworded.changed``.
 ChangedPart = Literal[
-    "text", "kind", "analyst_view_added", "analyst_view_removed", "cites", "cite_order"
+    "text",
+    "kind",
+    "analyst_view_added",
+    "analyst_view_removed",
+    "strength_added",
+    "strength_removed",
+    "strength_changed",
+    "cites",
+    "cite_order",
 ]
 
 
@@ -202,10 +237,41 @@ class Reworded(BaseModel):
             "kind": before.kind != after.kind,
             "analyst_view_added": after.analyst_view and not before.analyst_view,
             "analyst_view_removed": before.analyst_view and not after.analyst_view,
+            # Added says the statement before held no strength (ADR-0079 6).
+            "strength_added": before.strength is None and after.strength is not None,
+            "strength_removed": before.strength is not None and after.strength is None,
+            "strength_changed": None not in (before.strength, after.strength)
+            and before.strength != after.strength,
             "cites": not same_events,
             "cite_order": same_events and before.cites != after.cites,
         }
         return tuple(what for what, is_changed in found.items() if is_changed)
+
+
+class Weakened(BaseModel):
+    """A claim of the answer before that the last answer says less strongly.
+
+    ``after`` is the statement that took its place, ``None`` for a claim left
+    out with nothing paired to it.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    before: AnswerStatement
+    after: AnswerStatement | None
+
+
+def _is_weakened(before: AnswerStatement, after: AnswerStatement | None) -> bool:
+    """Whether *after* says the claim *before* less strongly (ADR-0079 6).
+
+    A claim without a strength that is now suggested is not counted: nobody
+    chose how far to say it before.
+    """
+    if before.kind is not StatementKind.claim:
+        return False
+    if after is None or after.kind is StatementKind.undetermined:
+        return True
+    return (before.strength, after.strength) == (Strength.stated, Strength.suggested)
 
 
 class StatementChange(BaseModel):
@@ -224,6 +290,20 @@ class StatementChange(BaseModel):
     added: tuple[AnswerStatement, ...]
     removed: tuple[AnswerStatement, ...]
     reworded: tuple[Reworded, ...]
+
+    @computed_field
+    @property
+    def weakened(self) -> tuple[Weakened, ...]:
+        """The claims said less strongly now: the reworded pairs, then those left out."""
+        candidates = [
+            *((pair.before, pair.after) for pair in self.reworded),
+            *((statement, None) for statement in self.removed),
+        ]
+        return tuple(
+            Weakened(before=before, after=after)
+            for before, after in candidates
+            if _is_weakened(before, after)
+        )
 
 
 def statement_change(node: QuestionNode) -> StatementChange:
@@ -440,4 +520,65 @@ def _cited_above(
         round=answer.round,
         statements=citing[event_id],
         reworded_in=reworded_in,
+    )
+
+
+class AnalysedSince(BaseModel):
+    """A statement the subject left undetermined, and the questions analysed since.
+
+    ``node_ids`` are the analysed nodes a question event the statement cites
+    names, or began as, in the order of the tree.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    statement: AnswerStatement
+    node_ids: tuple[str, ...]
+
+
+def analysed_since(
+    tree: QuestionTree, questions: Mapping[str, str], analysed: Collection[str]
+) -> tuple[AnalysedSince, ...]:
+    """The undetermined statements of the subject whose question is analysed now (US-7 AC 3).
+
+    *questions* holds the content of each question event by its id, and
+    *analysed* the ids of the nodes whose analysis is done. A statement that
+    already cites a result of a node it names was written with that result in
+    view, so it is not raised for that node again.
+    """
+    root = tree.root()
+    current = root.current_answer()
+    if current is None:
+        return ()
+    others = [node for node in tree.nodes if node.id != root.id]
+    found = []
+    for statement in current.statements:
+        if statement.kind is not StatementKind.undetermined:
+            continue
+        asked = [questions[cite] for cite in statement.cites if cite in questions]
+        # A question is not a result: citing one says nothing was in view yet.
+        cited_designs = {
+            design_id_of(cite) for cite in statement.cites if cite not in questions
+        }
+        node_ids = tuple(
+            node.id
+            for node in others
+            if node.id in analysed
+            and cited_designs.isdisjoint(node.design_ids)
+            and (
+                node.origin_event_id in statement.cites
+                and node.origin_event_id in questions
+                or any(_names(content, node.id) for content in asked)
+            )
+        )
+        if node_ids:
+            found.append(AnalysedSince(statement=statement, node_ids=node_ids))
+    return tuple(found)
+
+
+def _names(content: str, node_id: str) -> bool:
+    """Whether *content* holds *node_id* as a whole id, not as the start of a longer one."""
+    return (
+        re.search(rf"(?<![A-Za-z0-9]){re.escape(node_id)}(?![0-9])", content)
+        is not None
     )

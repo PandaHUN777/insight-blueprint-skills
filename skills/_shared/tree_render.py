@@ -40,6 +40,7 @@ from skills._shared.design_note import (
 )
 from skills._shared.design_note_reviews import AFTER_ANALYSIS
 from skills._shared.handover import HandoverDesign
+from skills._shared.strength_screen import ConfirmedScreen, StrengthScreen
 from skills._shared.tree_check import CitedEvent, Violation
 from skills._shared.tree_render_derived import (
     changes_section,
@@ -74,6 +75,12 @@ from skills._shared.tree_render_stage import (
     check_lines,
     stage_notes,
     stage_parts,
+)
+from skills._shared.tree_render_strength import (
+    STRENGTH_CSS,
+    STRENGTH_SCRIPT,
+    confirmed_section,
+    strength_section,
 )
 from skills._shared.tree_words import (
     AIM_LABELS,
@@ -178,15 +185,31 @@ def render_tree_html(
     *,
     shared: frozenset[str],
     handover: Sequence[HandoverDesign],
+    strength: StrengthScreen | None = None,
+    confirmed: ConfirmedScreen | None = None,
+    upload: bool = False,
 ) -> str:
     """The page. *design_notes* maps a design id to the markup ``render_note`` returned.
 
     *shared* holds the cited ids two journal events share; a decision citing one
     shows neither text. *handover* holds the designs the check before a
     hand-over lays out, in order (``handover.to_hand_over``; ADR-0063).
+    *strength* is the proposal of the round as ``strength_screen.screen_of``
+    reads it; None when there is nothing to choose (ADR-0081). *confirmed* is
+    what ``strength_screen.confirmed_of`` reads once the round is confirmed.
+    With *upload*, the page ``/tree-upload`` sends: neither section holds what
+    is said to the customer or asked by them (ADR-0081 7).
     """
     context = Context.of(tree, designs, events, violations, design_notes, shared)
     check = handover_section(context, handover)
+    choosing = strength_section(strength, upload=upload)
+    # A script only for the comments of the check and the choices of the
+    # strength screen (ADR-0063 7, ADR-0081 6); each is a constant of its section.
+    scripts = [
+        script
+        for section, script in ((check, HANDOVER_SCRIPT), (choosing, STRENGTH_SCRIPT))
+        if section is not None
+    ]
     body = join(
         [
             _header(tree),
@@ -195,6 +218,8 @@ def render_tree_html(
             # waits on its answer, so it comes first.
             asks_section(context),
             check,
+            choosing,
+            None if upload else confirmed_section(confirmed),
             _subject_answer(context),
             _next_question(context),
             legend(),
@@ -208,10 +233,9 @@ def render_tree_html(
     )
     return page(
         f"論点ツリー {tree.theme_id}",
-        BASE_CSS + _TREE_CSS + STAGE_CSS + HANDOVER_CSS + NOTE_CSS,
+        BASE_CSS + _TREE_CSS + STAGE_CSS + HANDOVER_CSS + STRENGTH_CSS + NOTE_CSS,
         body,
-        # The page has a script only for the comments of the check (ADR-0063 7).
-        None if check is None else HANDOVER_SCRIPT,
+        "".join(scripts) or None,
     )
 
 

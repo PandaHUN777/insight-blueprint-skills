@@ -21,6 +21,7 @@ from enum import StrEnum
 from insight_blueprint.models.analysis_stage import AnalysisStage
 from insight_blueprint.models.check import CheckSubject
 from insight_blueprint.models.design import DesignForm, DesignStatus
+from insight_blueprint.models.proposal import StrengthChoice
 from insight_blueprint.models.tree import (
     AimKind,
     Answer,
@@ -28,6 +29,7 @@ from insight_blueprint.models.tree import (
     Progress,
     QuestionTree,
     StatementKind,
+    Strength,
     TreeDecision,
     TreeDecisionKind,
 )
@@ -190,6 +192,11 @@ STAGE_WORDS = {
         "止めた",
         "分析を止めた。再開はしない。やり直すときは、別の分析設計を作る。",
     ),
+    AnalysisStage.not_used_yet: (
+        "まだ使わない",
+        "この分析の結果を、まだ答えに使わないとあなたが選んだ。"
+        "この分析は、後から調べ足せる。",
+    ),
     AnalysisStage.awaiting_reflection: (
         "計算が終わり、振り返りを待っている",
         "notebook の計算が終わり、結果を振り返るのを待っている。",
@@ -200,19 +207,26 @@ STAGE_WORDS = {
 STAGE_LABEL = "分析の段階"
 
 
-def note_stage_line(stage: AnalysisStage, stop_reason: str | None) -> str | None:
-    """The line the note of a stopped design adds under its status; None for any other.
+# The stages a design reaches by a reason the analyst gave, keeping its status.
+STAGES_WITH_REASON = (AnalysisStage.stopped, AnalysisStage.not_used_yet)
 
-    The status line copies the YAML, and a stopped design keeps its status
-    (ADR-0064 7): read alone, "分析中" would say the analysis still runs.
+
+def note_stage_line(stage: AnalysisStage, reason: str | None) -> str | None:
+    """The line the note adds under the status of a design stopped or not used yet.
+
+    None for any other stage. The status line copies the YAML, and such a
+    design keeps its status (ADR-0064 7, ADR-0080): read alone, "分析中" would
+    say the analysis still runs. *reason* is the one the stage was given.
     """
-    if stage is not AnalysisStage.stopped:
+    if stage not in STAGES_WITH_REASON:
         return None
     word = STAGE_WORDS[stage][0]
-    return f"段階: {word}" if stop_reason is None else f"段階: {word}（{stop_reason}）"
+    return f"段階: {word}" if reason is None else f"段階: {word}（{reason}）"
 
 
 STOP_REASON = "止めた理由"
+# The words of the field the analyst wrote the reason in (the screen of Epic 38).
+NOT_USED_REASON = "この結果のどこが気になるか"
 CHECK_OPEN = "点検の結果を開く"
 WHAT_IS_ASKED = "確認したいこと"
 LINKED_NODES = "結んだ論点"
@@ -316,6 +330,45 @@ def view_mark(statement: AnswerStatement) -> str:
     return f"（{VIEW_WORD}）" if statement.analyst_view else ""
 
 
+# How far the analyst chose to say a claim of the subject (ADR-0079). A
+# statement without a strength gets no word: it is never read as stated.
+STRENGTH_WORDS = {Strength.stated: "言える", Strength.suggested: "示唆まで"}
+STRENGTH_MEANING = (
+    f"{SUBJECT}の「{KIND_WORDS[StatementKind.claim][0]}」の文の終わりの"
+    f"「（{STRENGTH_WORDS[Strength.stated]}）」と「（{STRENGTH_WORDS[Strength.suggested]}）」は、"
+    "分析者が、顧客や読者にどこまで言い切るかを選んだ文に付ける。"
+    f"「{STRENGTH_WORDS[Strength.stated]}」は言い切る文、"
+    f"「{STRENGTH_WORDS[Strength.suggested]}」はそう見えるというところにとどめる文。"
+    "選んでいない文には何も付けない。"
+)
+
+
+# What the analyst may choose for a sentence of the subject (ADR-0078 1): the
+# two strengths in their own words, and the choice that writes no claim.
+CHOICE_WORDS = {
+    StrengthChoice.stated: STRENGTH_WORDS[Strength.stated],
+    StrengthChoice.suggested: STRENGTH_WORDS[Strength.suggested],
+    StrengthChoice.undetermined: "まだ言えない",
+}
+
+
+def strength_mark(statement: AnswerStatement) -> str:
+    """The mark at the end of *statement*; empty for one whose strength nobody chose."""
+    if statement.strength is None:
+        return ""
+    return f"（{STRENGTH_WORDS[statement.strength]}）"
+
+
+def statement_text(statement: AnswerStatement) -> tuple[str, str, str]:
+    """How a list says *statement*: its kind, the analyst's mark, the text with its strength.
+
+    The page puts each in its own element and the chat joins them, so both say
+    the same words (``tree_render_parts.statement_item``, ``strength_words.statement_line``).
+    """
+    said = f"{statement.text}{strength_mark(statement)}"
+    return KIND_WORDS[statement.kind][0], view_mark(statement), said
+
+
 MARK_WORDS = {
     Mark.changed: (
         f"{_REFLECTION}で変わったこと",
@@ -334,7 +387,9 @@ MARK_WORDS = {
     Mark.violating: (
         "記録と合わない答え",
         "引用した出来事が journal に無い、結んでいない分析設計の出来事を引いている、"
-        "引用に無い数字を書いている、のどれかの答え。答えの文は閉じた中に畳む。",
+        "引用に無い数字を書いている、判定の出ていない検証の分析を引いて"
+        f"「{STRENGTH_WORDS[Strength.stated]}」としている、"
+        "のどれかの答え。答えの文は閉じた中に畳む。",
     ),
 }
 
@@ -354,7 +409,7 @@ CHANGE_WORDS = {
     ChangeKind.reworded: (
         "言っていることが変わった",
         "同じ分析結果を根拠にしたまま、その分析結果について言っている文か、"
-        "文の種類が変わった。"
+        "文の種類か、どこまで言い切るか（言える・示唆まで）が変わった。"
         "言い回しを変えただけでも、ここに出る。",
     ),
     # The human read the page: "印" is not a word the analyst uses for this.
@@ -392,6 +447,10 @@ VIOLATION_WORDS = {
     "missing-event": "journal に無い出来事",
     "unlinked-design": "この論点に結んでいない分析設計の出来事",
     "number-not-cited": "引用した出来事に無い数字",
+    "stated-without-verdict": (
+        f"「{STRENGTH_WORDS[Strength.stated]}」とした文が引く、"
+        "支持とも棄却とも判定していない検証の分析設計"
+    ),
 }
 
 
@@ -519,7 +578,9 @@ def legend() -> Html:
             "p",
             f"「{STAGE_WORDS[AnalysisStage.awaiting_confirmation][0]}」の分析は、"
             f"ページの冒頭にも抜き出す。止めた分析には{STOP_REASON}を、確認待ちの分析には"
-            f"{WHAT_IS_ASKED}を添える。分析設計の状態の言葉は、"
+            f"{WHAT_IS_ASKED}を、"
+            f"「{STAGE_WORDS[AnalysisStage.not_used_yet][0]}」の"
+            f"分析には「{NOT_USED_REASON}」を添える。分析設計の状態の言葉は、"
             + "と".join(f"「{STAGE_WORDS[s][0]}」" for s in STAGES_WITH_STATUS)
             + "の分析設計にだけ添える。",
         ),
@@ -542,6 +603,7 @@ def legend() -> Html:
         el("p", f"{CURRENT_ANSWER_HEADING}は、文ごとに種類の言葉を付けて並べる。"),
         _word_list(KIND_WORDS.values()),
         el("p", VIEW_MEANING),
+        el("p", STRENGTH_MEANING),
         el("p", "答えの上に出す印。"),
         _word_list(
             (word.format(round="N"), meaning) for word, meaning in MARK_WORDS.values()

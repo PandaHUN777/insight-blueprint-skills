@@ -43,14 +43,20 @@ tree_io handover --theme LIB
      in a form the host opens: a code block `open {path}`, with the full path. A path inside
      a sentence is missed.
    - Ask one question and wait: hand the designs over as they are, comment on a design, or
-     leave a design out. The question starts with
-     「先にページの「分析を任せる前の確認」を開いて読んでから答える」.
-     Write the summary of `differing` in the question itself, not only in the lines before
-     it: for each row its `label`, and the `values` of each design (say `not_written` as
-     the page does, 書かれていない). Never compare the values yourself: the page marks the
-     same rows as 分析間の違い. When `differing` is empty, say that the page marks no
-     difference. For comments, the analyst writes them on the page, presses
-     コメントをまとめる and pastes the text it makes.
+     leave a design out. Write the summary of `differing` in the question itself, not only
+     in the lines before it: for each row its `label`, and the `values` of each design (say
+     `not_written` as the page does, 書かれていない). Never compare the values yourself: the
+     page marks the same rows as 分析間の違い. When `differing` is empty, say that the page
+     marks no difference. For comments, the analyst writes them on the page, presses
+     コメントをまとめる and pastes the text it makes:
+
+     ```
+     今回任せる分析設計を、このまま任せるかを決めます。
+     ページの「分析を任せる前の確認」に、任せる分析設計を横に並べました。分析間の違い: {label}（{design_id}: {value}、…）| ページは分析間の違いに印を付けていません。
+     任せると答えると、分析設計ごとに分析を始めます。コメントした分析設計は直してからもう一度確かめてもらい、外した分析設計は止めます。
+     先にページの「分析を任せる前の確認」を開いて読んでから答えてください。このまま任せますか。コメントは、ページで書いて「コメントをまとめる」を押し、できた文をこのチャットに貼ってください。外す分析設計があれば、その id と理由を書いてください。
+     ```
+
    - The pasted text has, under 分析を任せる前の確認へのコメント, one line `{design_id}: {comment}`
      for each design; a line without an id goes on with the comment above it. Record each
      comment on its design, in the analyst's words, change the design as the comment asks,
@@ -75,7 +81,8 @@ design_io transition --id LIB-H03 --target in_review
    risk as **premortem** of Step 3 says, and hand nothing over until the analyst has decided.
    A design `in_review` or `revision_requested` whose result is on record is
    `awaiting_reflection`, held by a review of its result: it is never moved into the analysis
-   here, and its ending is asked at **endings**.
+   here, and it ends as every analysis whose result is on record does (**endings** or the
+   theme reflection).
    Then move each `before_run` design into the analysis, one after another, and rebuild the
    page so that it shows them as 進行中:
 
@@ -110,8 +117,8 @@ tree_io position --theme LIB
    Then go by the `stage` of each design that came back:
    - `awaiting_confirmation` → **confirmation**, right away.
    - `awaiting_reflection` → start its check right away, and the design then waits for
-     **endings**. Ask nothing about it yet: the check asks the analyst nothing, and what it
-     found is shown at **endings**. Run the check as
+     **endings** or for the theme reflection. Ask nothing about it yet: the check asks the
+     analyst nothing, and a difference it found is shown at **endings**. Run the check as
      [Run the check of the computation](../../analysis-reflection/references/computation-check.md)
      says, with one check agent for each design, started in the background when the host
      lets you, and never hold back an execution agent, a confirmation or another check for
@@ -139,8 +146,19 @@ design_io stage --id LIB-H04
 
    - `asks` holds what the analysis asks, each with the `id` an answer names. Never read
      the confirmation out of the journal yourself. Show the analyst the design it belongs
-     to and each `content` as written, then ask one question and wait: answer it, or stop
-     this analysis. Never answer for them.
+     to and each `content` as written, in one question, and wait: answer it, or stop
+     this analysis. Never answer for them:
+
+     ```
+     分析 {design_id} が聞いていることに答えるか、この分析を止めるかを決めます。
+     分析が、続けるために聞いていることを並べます。
+     答えると、その答えを記録し、要るときは分析設計を直して、この分析をもう一度任せます。止めると、この分析だけを止め、ほかの分析は続きます。
+
+     {id}: {content}
+
+     どう答えますか。止めるときは、そう書いてください。
+     ```
+
    - The analyst answers → record the answer in the analyst's words:
 
 ```bash
@@ -160,9 +178,15 @@ echo '{"answers": "LIB-H04-E01", "content": "2025年10月以降の予約に絞�
      **premortem**, which runs again before any data is touched, and then to **hand over**:
      add what it asked and the analyst's answer to the brief of its new agent.
    - The analyst stops it → *Stopping an analysis*.
-8. **endings** (`awaiting_reflection`): a KEEP gate, asked once for all of these designs,
-   when no execution agent is at work, no check is at work and no analysis waits for a
-   confirmation.
+8. **endings** (`awaiting_reflection`, the designs of `ask_first`): a KEEP gate, asked
+   once for all of these designs, when no execution agent is at work, no check is at work and no analysis waits
+   for a confirmation. Read `tree_io position` then: `ask_first` holds the confirmations
+   whose result is on record and the analyses whose check found a difference.
+   Ask nothing about a design that is not in `ask_first`: an exploration whose check found
+   no difference is not asked how it ends, and ends after the analyst has confirmed the
+   answers of the theme reflection (ADR-0078 9). When `ask_first` is empty and `screen` is
+   true, skip this item: run `tree_io render --theme {theme_id}` and go on to
+   **theme reflection** of Step 3.
    - For each design, in the order of `design_ids`, run `/analysis-reflection {design_id}`
      through its Step 2: the summary, the 点検 line and 読むもの. Ask nothing yet. That
      Step 2 runs a check only for a design whose check is not done, so a design checked at
@@ -170,8 +194,19 @@ echo '{"answers": "LIB-H04-E01", "content": "2025年10月以降の予約に絞�
    - Show the path of the page on a line of its own, as **check before handing over** does,
      and say which analysis notes to read there: those the page marks
      「計算が終わり、振り返りを待っている」. The page lists finished designs with them.
-   - Then ask one question for all of them and wait. Under a heading for each design, with
-     its id and title, put the three questions of `/analysis-reflection` Step 3 as that step
+   - Then ask one question for all of them and wait, in this frame:
+
+     ```
+     今回戻った分析のうち、{n} つの終え方を決めます。
+     分析設計ごとに見出しを立て、聞くことを並べます。
+     答えると、分析設計ごとに、終えるなら結論を記録し、計算し直させるなら計算し直し、調べ足すなら巡回を続けます。
+
+     {a heading for each design, and under it what this item says}
+
+     分析設計ごとに、全部の問いに答えてください。
+     ```
+
+     Under a heading for each design, with its id and title, put the three questions of `/analysis-reflection` Step 3 as that step
      words them for the form of the design; the third is この分析設計をどう終えるか, with
      its choices. Add no question of your own, and leave none out. For a design whose
      check found differences, put the differences and their choice above the three
@@ -197,7 +232,7 @@ echo '{"answers": "LIB-H04-E01", "content": "2025年10月以降の予約に絞�
      derive from, keeps the round open: carry on with it as its answer says and come back
      to this item. A derived design is a new design on its node, and goes through
      **check before handing over**.
-   - When every design of the round has ended or is stopped, run
+   - When `ask_first` is empty again and `screen` is true, run
      `tree_io render --theme {theme_id}` once more and go on to **theme reflection** of
      Step 3.
 
@@ -215,7 +250,7 @@ echo '{"content": "先に予約の数え方を確かめたいので、今回は�
   The stop holds either way: `design_io journal-append` refuses a stopped analysis, so its
   agent records nothing more and returns.
 - `stop` refuses an analysis whose result is on record (`awaiting_reflection`): say so, and
-  that its ending is asked at **endings**.
+  that it ends at **endings** or with the theme reflection.
 - Never delete the design or unlink it from its node, and never move it: the page shows it
   as 止めた, with the reason, and `design_io transition` refuses a stopped design.
 - A stopped analysis is not resumed. To try again, derive a design from it with

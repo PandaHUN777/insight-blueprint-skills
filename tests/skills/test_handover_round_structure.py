@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from insight_blueprint.models.analysis_stage import SETTLED, AnalysisStage
+from insight_blueprint.models.analysis_stage import OFF_THE_WALK, AnalysisStage
 from scripts.handoff_trial import build, load_scenario
 from skills._shared import design_io, tree_io
 from skills._shared.tree_words import HANDOVER_HEADING, STAGE_WORDS
@@ -423,7 +423,8 @@ class TestSeveralNodesGoThroughOneCheck:
         )
         assert list(heads) == HANDOVER
         named = " ".join(heads.values())
-        for stage in set(AnalysisStage) - SETTLED:
+        # No item acts on a design the walk does not wait for.
+        for stage in set(AnalysisStage) - OFF_THE_WALK:
             assert f"`{stage.value}`" in named, stage
         assert "`undesigned_node_ids`" in heads["briefs"]
         assert re.search(r"skipped when there are none", unwrap(self._handover()))
@@ -679,7 +680,10 @@ class TestTheAnalystIsShownTheWay:
 
     def test_the_question_says_to_read_the_page_first(self) -> None:
         item = handover_item("check before handing over")
-        assert f"先にページの「{HANDOVER_HEADING}」を開いて読んでから答える" in item
+        assert (
+            f"先にページの「{HANDOVER_HEADING}」を開いて読んでから答えてください"
+            in item
+        )
 
     def test_the_summary_of_differing_is_written_in_the_question(self) -> None:
         item = handover_item("check before handing over")
@@ -700,8 +704,8 @@ class TestTheReviewOfTheResultIsExplained:
     def test_the_reflection_says_what_the_review_does_before_asking(self) -> None:
         step = self._ask()
         assert "Claude が分析結果を批評し、コメントを残す" in step
-        assert "結論の記録はレビューの後になる" in step
-        assert "以後はレビューできない" in step
+        assert "結論の記録はレビューの後になります" in step
+        assert "以後はレビューできません" in step
 
     def test_the_guide_suggests_by_the_form_and_the_analyst_decides(self) -> None:
         step = self._ask()

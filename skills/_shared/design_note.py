@@ -131,9 +131,12 @@ class DesignNote:
     reviews: tuple[NoteReviewBatch, ...] = ()  # newest first
     # The first stop event's text; None unless the stage is stopped.
     stop_reason: str | None = None
+    # The last reason a result was set aside; None unless the stage is not used yet.
+    not_used_reason: str | None = None
     # What each confirmation no answer names yet asks; () unless the stage waits for it.
     asks: tuple[str, ...] = ()
-    # The line under the status that says a design stopped (None for any other).
+    # The line under the status that says a design stopped or is not used yet
+    # (None for any other).
     # tree_words says it, and tree_words reads this module's words, so the reader
     # of the files hands the line over instead of this module importing it.
     stage_line: str | None = None
@@ -323,6 +326,11 @@ def status_word(form: DesignForm, status: DesignStatus) -> str:
     if status in _STATUS_WORDS:
         return _STATUS_WORDS[status]
     return f"{FORM_WORDS[form].statement}の判定: {_VERDICT_WORDS[status]}"
+
+
+def verdict_word(status: DesignStatus) -> str | None:
+    """The verdict alone, in the word the note uses; None while there is none."""
+    return _VERDICT_WORDS.get(status)
 
 
 def lead_sentence(form: DesignForm, status: DesignStatus) -> str | None:

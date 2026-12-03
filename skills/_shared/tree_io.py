@@ -16,15 +16,24 @@ Usage from a skill (CLI):
     echo '{"answers": [...]}' | python -m skills._shared.tree_io answer --theme LIB
     echo '{"answers": [...]}' | python -m skills._shared.tree_io answer --theme LIB \\
         --dry-run   # the same check, and nothing is written
+    echo '{"round": 2, "choices": {"1": "stated"}}' | python -m skills._shared.tree_io \\
+        confirm --theme LIB   # the answers chosen on the screen; --dry-run writes nothing
     python -m skills._shared.tree_io render --design LIB-H01   # the analysis note
+    python -m skills._shared.tree_io render --theme LIB --upload   # the page to upload
+    python -m skills._shared.tree_io chat --theme LIB   # the strength screen as chat text
+    echo '{"round": 2, "choices": {"1": "stated"}}' | python -m skills._shared.tree_io \\
+        chat --theme LIB --with-reply   # the proposal, once the analyst has chosen
     python -m skills._shared.tree_io changes --theme LIB   # what each answer changed
     echo '{"answers": [...]}' | python -m skills._shared.tree_io changes --theme LIB \\
         --with-answers   # the same, as if those answers were written
+    echo '{"text": "..."}' | python -m skills._shared.tree_io join --theme LIB \\
+        # the answer to the subject said in one go, once the round is confirmed
     python -m skills._shared.tree_io report --theme LIB   # .insight/reports/LIB.md
 
-Exit 0: done. Exit 1: error (message on stderr). Exit 3 (answer, decide and report
-only): nothing was written, and why is in the JSON on stdout: the check found
-violations (answer, decide), or no report can be trusted (report, its ``reasons``).
+Exit 0: done. Exit 1: error (message on stderr). Exit 3 (answer, propose, confirm,
+join, decide and report only): nothing was written, and why is in the JSON on stdout: the
+check found violations (answer, propose, confirm, join, decide), or no report can be
+trusted (report, its ``reasons``).
 ``answer --dry-run`` never writes: it exits 3 when the check found violations and
 0 when it found none.
 """
@@ -38,7 +47,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 from ruamel.yaml import YAMLError
 
 from insight_blueprint.models.analysis_stage import SETTLED, AnalysisStage
@@ -46,7 +55,7 @@ from insight_blueprint.models.common import now_jst
 from insight_blueprint.models.journal import HEARING, QUESTION
 from insight_blueprint.models.tree import (
     Answer,
-    AnswerStatement,
+    AnswerDraft,
     NextCandidate,
     QuestionNode,
     QuestionTree,
@@ -65,10 +74,16 @@ from skills._shared.design_io import (
     resolve_base_dir,
     stage_reading,
 )
-from skills._shared.tree_check import check_last_decision, check_tree, reported
+from skills._shared.strength_read import chat
+from skills._shared.tree_check import (
+    check_last_decision,
+    check_tree,
+    reported,
+)
 from skills._shared.tree_read import (
     ReportStop,
     WalkState,
+    analysed_since_as_json,
     changes_of,
     handover,
     load_tree,
@@ -85,7 +100,7 @@ from skills._shared.tree_read import (
 )
 
 
-def _dump(model: BaseModel) -> dict:
+def dump_model(model: BaseModel) -> dict:
     """*model* as it is written to the file and returned to a caller."""
     return model.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
 
@@ -97,22 +112,22 @@ def _checked(tree: QuestionTree, theme_id: str) -> QuestionTree:
     the invariants that span nodes are checked here. Raises pydantic
     ``ValidationError`` (a ValueError).
     """
-    return named_like_its_file(validate_tree_schema(_dump(tree)), theme_id)
+    return named_like_its_file(validate_tree_schema(dump_model(tree)), theme_id)
 
 
-def _save(checked: QuestionTree, theme_id: str, base_dir: Path) -> QuestionTree:
+def save_checked(checked: QuestionTree, theme_id: str, base_dir: Path) -> QuestionTree:
     """Write a tree that ``_checked`` returned to the file of *theme_id*.
 
     The path comes from the caller's theme, never from the content, so a tree
     that names another theme cannot redirect the write.
     """
-    atomic_write_yaml(tree_path(theme_id, base_dir), _dump(checked))
+    atomic_write_yaml(tree_path(theme_id, base_dir), dump_model(checked))
     return checked
 
 
 def _write_tree(tree: QuestionTree, theme_id: str, base_dir: Path) -> QuestionTree:
     """Check *tree* and write it; an invalid tree raises and nothing is written."""
-    return _save(_checked(tree, theme_id), theme_id, base_dir)
+    return save_checked(_checked(tree, theme_id), theme_id, base_dir)
 
 
 def create_tree(
@@ -134,7 +149,7 @@ def create_tree(
             "nodes": [{"id": f"{theme_id}-Q01", "question": question}],
         }
         checked = named_like_its_file(validate_tree_schema(tree), theme_id)
-        return _dump(_save(checked, theme_id, base_dir))
+        return dump_model(save_checked(checked, theme_id, base_dir))
 
 
 def _next_node_id(tree: QuestionTree) -> str:
@@ -187,7 +202,7 @@ def add_node(
         checked = _checked(tree, theme_id)
         if origin_event_id is not None:
             _require_question_event(origin_event_id, base_dir)
-        return _dump(_save(checked, theme_id, base_dir).node(node_id))
+        return dump_model(save_checked(checked, theme_id, base_dir).node(node_id))
 
 
 def link_design(
@@ -204,7 +219,7 @@ def link_design(
             )
         if design_id not in node.design_ids:
             node.design_ids.append(design_id)
-        return _dump(_write_tree(tree, theme_id, base_dir).node(node_id))
+        return dump_model(_write_tree(tree, theme_id, base_dir).node(node_id))
 
 
 def link_derived_design(
@@ -280,7 +295,7 @@ def revise_root(
         else:
             tree.root_revisions[-1] = RootRevision.model_validate(revised)
         tree.root().question = tree.current_revision().question
-        return _dump(_write_tree(tree, theme_id, base_dir))
+        return dump_model(_write_tree(tree, theme_id, base_dir))
 
 
 def decide(
@@ -330,7 +345,9 @@ def decide(
         ]
         if violations:
             return {"violations": violations}
-        return _dump(_save(candidate_tree, theme_id, base_dir).decisions[-1])
+        return dump_model(
+            save_checked(candidate_tree, theme_id, base_dir).decisions[-1]
+        )
 
 
 def candidates(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> list[dict]:
@@ -342,7 +359,7 @@ def candidates(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> list[dict]:
             "parent_question_id": node.parent_question_id,
             "contribution": node.contribution,
             **(
-                {"next_candidate": _dump(node.next_candidate)}
+                {"next_candidate": dump_model(node.next_candidate)}
                 if node.next_candidate is not None
                 else {}
             ),
@@ -378,7 +395,7 @@ def candidate(
             (recorded.model_dump() if recorded is not None else {})
             | {"ask": ask, "changes_if": changes_if, "known": known}
         )
-        return _dump(_write_tree(tree, theme_id, base_dir).node(node_id))
+        return dump_model(_write_tree(tree, theme_id, base_dir).node(node_id))
 
 
 def hear(
@@ -404,7 +421,7 @@ def hear(
             note.model_dump()
             | {"answer": answer, "answered_by": answered_by, "answered_at": answered_at}
         )
-        return _dump(_write_tree(tree, theme_id, base_dir).node(node_id))
+        return dump_model(_write_tree(tree, theme_id, base_dir).node(node_id))
 
 
 def copy_hearing(
@@ -470,18 +487,6 @@ def copy_hearing(
         return {"copied": True, "event": event}
 
 
-class AnswerDraft(BaseModel):
-    """The draft of the next answer to one node, as a caller of ``answer`` gives it.
-
-    It holds nothing tree_io sets, and it is never stored as it is.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    node_id: str
-    statements: list[AnswerStatement] = Field(min_length=1)
-
-
 class RoundCheck(TypedDict):
     """What ``answer`` gives back: the round, and what was written, unchanged or refused."""
 
@@ -510,9 +515,9 @@ def answer(
     violation carries the round its answer would have had.
     """
     with write_lock(base_dir):
-        check, tree = _checked_round(theme_id, answers, base_dir)
+        check, tree = checked_round(theme_id, answers, base_dir)
         if tree is not None and check["written"]:
-            _save(tree, theme_id, base_dir)
+            save_checked(tree, theme_id, base_dir)
             check["round"] += 1
         return check
 
@@ -538,7 +543,7 @@ def check_draft(
     a draft only from here, and shows one when the list is not empty.
     """
     # No write lock: nothing is written, and each file is replaced whole when it is.
-    check, tree = _checked_round(theme_id, answers, base_dir)
+    check, tree = checked_round(theme_id, answers, base_dir)
     written = [w["node_id"] for w in check["written"]]
     return DraftCheck(
         **check,
@@ -579,7 +584,7 @@ def _candidate(theme_id: str, answers: list[dict], base_dir: Path) -> _Candidate
     )
 
 
-def _checked_round(
+def checked_round(
     theme_id: str, answers: list[dict], base_dir: Path
 ) -> tuple[RoundCheck, QuestionTree | None]:
     """What ``answer`` gives back before it saves, and the tree it would save.
@@ -653,10 +658,17 @@ def changes(
     With *answers*, the entries ``answer`` takes, the values are those of the
     tree as that call would leave it: what a skill shows before it writes
     (ADR-0069). The answers are not checked against the journal here.
+
+    ``analysed_since`` holds each statement the answer to the subject on file
+    leaves undetermined whose question is analysed now, with the nodes that
+    analysed it: the proposal of the round rewrites each of them (US-7 AC 3).
     """
-    if answers is None:
-        return changes_of(load_tree_model(theme_id, base_dir))
-    return changes_of(_candidate(theme_id, answers, base_dir).tree)
+    on_file = load_tree_model(theme_id, base_dir)
+    shown = on_file if answers is None else _candidate(theme_id, answers, base_dir).tree
+    # Of the answer on file, with drafts too: a draft is not what was left open.
+    return changes_of(shown) | {
+        "analysed_since": analysed_since_as_json(on_file, base_dir)
+    }
 
 
 def _required(args: argparse.Namespace, name: str) -> str:
@@ -712,12 +724,43 @@ def _changes(args: argparse.Namespace, base: Path, payload: dict) -> dict[str, A
     return changes(args.theme, answers=given["answers"], base_dir=base)
 
 
+def _chat(args: argparse.Namespace, base: Path, payload: dict) -> dict[str, Any]:
+    if not args.with_reply:
+        return chat(args.theme, base_dir=base)
+    # Stdin is read only on request, as for changes --with-answers.
+    given = read_payload()
+    if not isinstance(given, dict):
+        raise ValueError('--with-reply needs {"round": N, "choices": {...}} on stdin')
+    return chat(args.theme, reply=given, base_dir=base)
+
+
 def _render(args: argparse.Namespace, base: Path, payload: dict) -> dict[str, Any]:
     if (args.theme is None) == (args.design is None):
         raise ValueError("render takes exactly one of --theme and --design")
     if args.design is not None:
+        if args.upload:
+            raise ValueError("--upload goes with render --theme only")
         return render_design(args.design, base_dir=base)
-    return render(args.theme, base_dir=base)
+    return render(args.theme, upload=args.upload, base_dir=base)
+
+
+# proposal_io imports this module, so its commands import it only when they run.
+def _propose(args: argparse.Namespace, base: Path, payload: dict) -> dict[str, Any]:
+    from skills._shared.proposal_io import propose
+
+    return propose(args.theme, base_dir=base, **payload)
+
+
+def _confirm(args: argparse.Namespace, base: Path, payload: dict) -> Any:
+    from skills._shared.proposal_io import confirm
+
+    return confirm(args.theme, dry_run=args.dry_run, base_dir=base, **payload)
+
+
+def _join(args: argparse.Namespace, base: Path, payload: dict) -> dict[str, Any]:
+    from skills._shared.proposal_io import join
+
+    return join(args.theme, base_dir=base, **payload)
 
 
 _Handler = Callable[[argparse.Namespace, Path, dict], Any]
@@ -761,12 +804,16 @@ _COMMANDS: dict[str, tuple[_Handler, bool]] = {
         ),
         True,
     ),
+    "propose": (_propose, True),
+    "confirm": (_confirm, True),
+    "join": (_join, True),
     "get": (_get, False),
     "position": (_position, False),
     "handover": (lambda a, base, p: handover(a.theme, base_dir=base), False),
     "progress": (lambda a, base, p: progress(a.theme, base_dir=base), False),
     "changes": (_changes, False),
     "render": (_render, False),
+    "chat": (_chat, False),
     "report": (_report, False),
 }
 
@@ -774,6 +821,9 @@ _COMMANDS: dict[str, tuple[_Handler, bool]] = {
 # tell that apart from "rewrite the answer" or "fix what the reason names".
 _NOTHING_WRITTEN: dict[str, Callable[[dict], bool]] = {
     "answer": lambda result: bool(result["violations"]),
+    "propose": lambda result: bool(result["violations"]),
+    "confirm": lambda result: bool(result["violations"]),
+    "join": lambda result: not result["written"],
     "decide": lambda result: "violations" in result,
     "report": lambda result: not result["written"],
 }
@@ -787,7 +837,9 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--node", default=None)
     parser.add_argument("--design", default=None)
     parser.add_argument("--with-answers", action="store_true")
+    parser.add_argument("--with-reply", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--upload", action="store_true")
     args = parser.parse_args(argv)
     base = resolve_base_dir(Path(args.base_dir))
     handler, takes_payload = _COMMANDS[args.command]
@@ -795,9 +847,14 @@ def _main(argv: list[str] | None = None) -> int:
     try:
         if args.with_answers and args.command != "changes":
             raise ValueError("--with-answers goes with changes only")
-        if args.dry_run and args.command != "answer":
+        if args.upload and args.command != "render":
+            raise ValueError("--upload goes with render only")
+        if args.with_reply and args.command != "chat":
+            raise ValueError("--with-reply goes with chat only")
+        if args.dry_run and args.command not in ("answer", "confirm"):
             raise ValueError(
-                "--dry-run goes with answer only: no other command checks without writing"
+                "--dry-run goes with answer and confirm only: no other command "
+                "checks without writing"
             )
         payload = read_payload() if takes_payload else {}
         if args.command not in ("create", "render") and args.theme is None:

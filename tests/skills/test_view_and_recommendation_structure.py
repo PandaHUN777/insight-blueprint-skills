@@ -1,4 +1,4 @@
-"""Structure tests: the theme reflection asks the view first and recommends the evidence.
+"""Structure tests: the theme reflection takes the view and recommends the evidence.
 
 Epic 36, Story 36.3 (US-1 AC 1 and AC 4, US-2 AC 2 to AC 4). Before the answer of the
 subject is written, the analyst is asked how the results of the round bear on it, in
@@ -21,14 +21,12 @@ from skills._shared.tree_changes import UncitedBelow
 from tests import _wide_tree
 from tests.skills._auto import gate_row, round_item
 from tests.skills._markdown import table_row, unwrap
-from tests.skills._reflection import reflection_section
+from tests.skills._reflection import before_writing, reflection_section
 
-VIEW = "#### Before writing: the analyst's view of the subject"
+VIEW = "#### Before writing: the reply"
 OFFER = "#### Before writing: results no answer above rests on"
 SEND = "#### Send the answers"
 
-RECOMMENDED = "根拠に入れることを勧める分析結果"
-NOT_RECOMMENDED = "勧めなかった、この回の分析結果"
 SHOWN_BEFORE = "前の回までに見せて、答えに入れなかった分析結果"
 YOUR_VIEW = "あなたの見立て"
 WITH_ANSWERS = "tree_io changes --theme {theme_id} --with-answers < {file}"
@@ -43,7 +41,7 @@ def _view() -> str:
 
 
 def _offer() -> str:
-    return reflection_section(OFFER)
+    return before_writing()
 
 
 def _send() -> str:
@@ -65,81 +63,6 @@ def _shown(prose: str) -> str:
 
 class TestTheViewOfTheSubjectIsAskedBeforeItsAnswerIsWritten:
     """US-1 AC 1."""
-
-    def test_the_view_is_asked_before_the_results_and_before_the_answers(self) -> None:
-        write = _write()
-        assert write.index(VIEW) < write.index(OFFER) < write.index(SEND)
-
-    def test_it_is_asked_about_the_root_only(self) -> None:
-        view = unwrap(_view())
-        assert re.search(r"(?i)only about the root", view)
-        assert re.search(r"(?i)never ask it about another node", view)
-
-    def test_the_question_asks_how_the_results_bear_on_the_subject(self) -> None:
-        shown = _shown(_view())
-        assert "この回の結果は、主題の答えにどう効きますか。" in shown
-        assert "いまの答えを支える・いまの答えを変える・まだ言えない" in shown
-        assert "あなたの言葉で書いてください。" in shown
-
-    def test_the_analyst_may_start_from_the_draft_of_the_agent(self) -> None:
-        assert "見立てを書かずに、エージェントの下書きから始めることもできます。" in (
-            _shown(_view())
-        )
-        assert re.search(
-            r"(?i)when the analyst starts from the draft[^.]*no statement carries"
-            r" `analyst_view`",
-            unwrap(_view()),
-        )
-
-    def test_the_question_shows_the_conclusions_and_the_current_answer(self) -> None:
-        view = _view()
-        assert "あなたの結論: 「{content}」" in view
-        assert "`conclude`" in view
-        assert "いまの答え（{round}回目の振り返り）" in view
-
-    def test_a_subject_without_an_answer_is_asked_what_can_be_said(self) -> None:
-        assert re.search(
-            r"(?i)when the root has no answer yet[^.]*leave out", unwrap(_view())
-        )
-        assert "この回の結果から、主題についていま何が言えますか。" in _shown(_view())
-
-    def test_the_question_first_says_what_is_being_decided_and_what_the_view_becomes(
-        self,
-    ) -> None:
-        # Real data of Epic 37 (F14): the analyst asked what the view was about and
-        # what would become of it, and wanted the whole placed before the question.
-        view = _view()
-        for sentence in (
-            "ここでは、主題の答えを書き直します。",
-            "まず、この回に結果が出た分析と、そのときのあなたの結論、主題のいまの答えを並べます。",
-            "その後で、この回の結果が主題のいまの答えにどう効くかを、あなたの見立てとして聞きます。"
-            "見立ては、主題の答えの1文になります。",
-        ):
-            assert sentence in view
-        assert view.index("ここでは、主題の答えを書き直します。") < view.index(
-            "この回に結果が出た分析（{N}つ）"
-        )
-
-    def test_a_subject_without_an_answer_is_told_the_same_before_its_question(
-        self,
-    ) -> None:
-        view = _view()
-        for sentence in (
-            "ここでは、主題の答えを初めて書きます。",
-            "まず、結果が出た分析と、そのときのあなたの結論を並べます。",
-            "その後で、この結果から主題についていま何が言えるかを、あなたの見立てとして聞きます。"
-            "見立ては、主題の答えの1文になります。",
-        ):
-            assert sentence in view
-
-    def test_it_is_asked_once_and_only_when_a_result_is_new(self) -> None:
-        view = unwrap(_view())
-        assert re.search(r"(?i)ask it once", view)
-        assert re.search(
-            r"(?i)when no journal event[^.]*since the current answer of the root"
-            r"[^.]*do not ask",
-            view,
-        )
 
     def test_the_question_never_says_cite_event_or_node_below(self) -> None:
         shown = _shown(_view())
@@ -250,61 +173,25 @@ class TestTheResultsAreSplitByTheCodeAndRecommendedByTheAgent:
         assert re.search(
             r"(?i)`shown_before` is `false`[^.]*recommend[^.]*or not", offer
         )
-        assert re.search(r"(?i)one line[^.]*reason", offer)
-        for words in (RECOMMENDED, NOT_RECOMMENDED):
-            assert words in _offer()
-
-    def test_the_reason_is_said_and_never_recorded(self) -> None:
+        # The reason of a result left out of the subject is read on the page (ADR-0078 4).
         assert re.search(
-            r"(?i)the reason is said here only[^.]*never write it into a statement",
+            r"(?i)the reason goes into `left_out` of the proposal and the page shows it",
+            offer,
+        )
+
+    def test_the_reason_is_never_written_into_a_statement(self) -> None:
+        assert re.search(
+            r"(?i)never write a reason into a statement \(ADR-0069\)",
             unwrap(_offer()),
         )
 
-    def test_a_result_shown_before_is_a_count(self) -> None:
+    def test_a_result_shown_before_is_not_raised_again(self) -> None:
         offer = _offer()
         assert re.search(
-            r"(?i)`shown_before` is `true`[^.]*count[^.]*not by its content",
+            r"(?i)`shown_before` is `true`: a result shown in an earlier round that no"
+            r" answer took\. It is not raised again unless a result of this round"
+            r" changes what it means",
             unwrap(offer),
-        )
-        assert f"{SHOWN_BEFORE}: {{N}}件（言ってもらえれば全部出す）" in offer
-
-    def test_the_analyst_can_have_them_all_listed(self) -> None:
-        assert re.search(
-            r"(?i)when the analyst asks for them, list every one by its content",
-            unwrap(_offer()),
-        )
-
-    def test_a_result_is_written_out_once_and_named_by_its_number_after(
-        self,
-    ) -> None:
-        assert re.search(
-            r"(?i)number[^.]*once[^.]*block of another node names it by that number",
-            unwrap(_offer()),
-        )
-
-    def test_the_parts_of_the_question_are_listed_in_order(self) -> None:
-        offer = _offer()
-        parts = re.findall(r"^(\d)\. \*\*([^*]+)\*\*", offer, re.MULTILINE)
-        assert [name for _, name in parts] == [
-            "The view",
-            "Recommended",
-            "Not recommended",
-            "Shown before",
-            "Dropped",
-            "Overstated",
-            "The draft",
-            "Removed",
-            "The question",
-        ]
-
-    def test_the_question_asks_to_write_the_sentences_it_shows(self) -> None:
-        # The real data of Epic 36: 「答えを書いてよいですか」 did not say whose
-        # answer. Since Epic 37 the sentences stand above it, checked (ADR-0074).
-        shown = _shown(_offer()).replace(" ", "")
-        assert "この文で、答えを書いてよいですか。" in shown
-        assert (
-            "外す番号、足す番号、見立ての言い直し、文の直し、前の答えの文の扱いがあれば、"
-            "あわせて書いてください。" in shown
         )
 
     def test_the_block_never_says_cite_event_or_node_below(self) -> None:
@@ -324,28 +211,12 @@ class TestAResultShownBeforeCanBeRaised:
         )
         assert raised
 
-    def test_its_reason_names_the_new_result_and_it_says_it_was_shown(self) -> None:
-        offer = unwrap(_offer())
-        assert re.search(r"(?i)its reason names the result of this round", offer)
-        assert "（前の回にも見せた）" in _offer()
-
 
 class TestAnAnswerRestsOnlyOnWhatTheAnalystConfirmed:
     """US-2 AC 4."""
 
-    def test_taking_the_recommendation_as_it_stands_confirms_it(self) -> None:
-        assert re.search(
-            r"(?i)taking the recommendation as it stands confirms it", unwrap(_offer())
-        )
-
-    def test_a_result_the_analyst_did_not_confirm_is_never_cited(self) -> None:
-        assert re.search(
-            r"(?i)never cite a result from below that the analyst did not confirm",
-            unwrap(_offer()),
-        )
-
     def test_the_agent_waits_for_the_reply(self) -> None:
-        assert re.search(r"(?i)wait for the answer", unwrap(_offer()))
+        assert re.search(r"(?i)wait for the reply", unwrap(_offer()))
 
 
 class TestThePresentationSplitsTheLeftOutResultsTheSameWay:
@@ -378,9 +249,11 @@ class TestThePresentationSplitsTheLeftOutResultsTheSameWay:
 
 
 class TestTheWalkCountsTheViewInsideTheGateOfTheReflection:
-    def test_the_gate_row_still_names_the_two_steps(self) -> None:
+    def test_the_gate_row_names_the_one_reply_of_t3(self) -> None:
+        """Epic 38 US-9 AC 3: the view is read back inside the gate of T3."""
         row = gate_row("theme reflection")
-        assert row[1] == "**`/analysis-reflection {theme_id}` T3 + T7**"
+        assert "(`/analysis-reflection {theme_id}` T3)" in row[1]
+        assert "the analyst's view" in row[1]
 
     def test_the_row_copies_nothing_of_what_the_step_asks(self) -> None:
         assert gate_row("theme reflection")[2] == "—"
@@ -428,49 +301,35 @@ class TestTheEdgesTheReviewFound:
             r"(?i)exit code 1[^.]*nothing is listed[^.]*stderr", unwrap(_offer())
         )
 
-    def test_a_contradicting_result_is_cited_without_being_confirmed(self) -> None:
-        assert re.search(
-            r"(?i)never cite a result from below that the analyst did not confirm,"
-            r" other than a `contradicts` event",
-            unwrap(_offer()),
-        )
-
     def test_a_kept_statement_keeps_the_results_it_already_cites(self) -> None:
         assert re.search(
             r"(?i)does not yet cite[^.]*that its current answer does not cite",
             _drafts(),
         )
 
-    def test_an_earlier_view_stays_beside_a_new_one_unless_the_analyst_replaces_it(
+    def test_an_earlier_view_stays_beside_a_new_one(
         self,
     ) -> None:
         assert re.search(
-            r"(?i)a view of an earlier round stays beside the new one[^.]*unless the"
-            r" analyst says the new one replaces it",
+            # Story 38.8: the analyst may take it out on the screen, and nobody else.
+            r"(?i)a view of an earlier round stays beside the new one, unless the reply"
+            r" takes it out",
             unwrap(_view()),
         )
-        assert "前の回までのあなたの見立て" in _offer()
 
     def test_an_earlier_view_that_needs_asking_keeps_the_question(self) -> None:
         assert re.search(
-            r"(?i)skip the question[^.]*only when[^.]*no statement with"
-            r" `analyst_view` needs asking about",
+            r"(?i)a statement with `analyst_view` that Step T2 says to ask about is"
+            r" asked about first, before the proposal is written",
             unwrap(_offer()),
         )
 
     def test_the_view_shows_the_results_it_rests_on_before_it_is_written(
         self,
     ) -> None:
-        assert "根拠: {the numbers of the results it rests on}" in _offer()
-
-    def test_a_first_answer_lists_every_design_with_a_result(self) -> None:
-        assert re.search(
-            r"(?i)when the root has no answer yet[^.]*every design whose journal"
-            r" holds an event",
-            unwrap(_view()),
-        )
+        assert "  根拠にする分析結果\n    1. {content}（{design_id}）" in _view()
 
     def test_no_sentence_for_the_analyst_says_read_for_the_view(self) -> None:
         # 読む is kept for reading the analysis note (docs/UBIQUITOUS_LANGUAGE.md).
-        for shown in (_shown(_view()), _shown(_offer())):
-            assert "読" not in shown
+        # 読者 names who the answer is told to, so it is not that verb.
+        assert "読" not in _shown(_offer()).replace("読者", "")

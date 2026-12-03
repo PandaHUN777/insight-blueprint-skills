@@ -40,6 +40,7 @@ NO_PAYLOAD = [
     ("tree_io", "handover", "--theme", "LIB"),
     ("tree_io", "progress", "--theme", "LIB"),
     ("tree_io", "changes", "--theme", "LIB"),
+    ("tree_io", "chat", "--theme", "LIB"),
     ("tree_io", "render", "--theme", "LIB"),
     ("tree_io", "report", "--theme", "LIB"),
 ]
@@ -82,6 +83,7 @@ WITH_PAYLOAD = [
     (design_io, "check"),
     (design_io, "create"),
     (design_io, "journal-append"),
+    (design_io, "not-used-yet"),
     (design_io, "review-batch"),
     (design_io, "stop"),
     (design_io, "update"),
@@ -91,9 +93,12 @@ WITH_PAYLOAD = [
     (tree_io, "add-node"),
     (tree_io, "answer"),
     (tree_io, "candidate"),
+    (tree_io, "confirm"),
     (tree_io, "create"),
     (tree_io, "decide"),
     (tree_io, "hear"),
+    (tree_io, "join"),
+    (tree_io, "propose"),
     (tree_io, "revise-root"),
 ]
 

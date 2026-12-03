@@ -37,17 +37,23 @@ MOVED = [
         "references/design-reflection.md",
         "### Step 2:",
     ),
-    (
-        "analysis-reflection",
-        "theme-answers.md",
-        "references/theme-reflection.md",
-        "### Step T3:",
-    ),
-    (
-        "analysis-reflection",
-        "theme-write.md",
-        "references/theme-answers.md",
-        "#### Send the answers",
+    # Step T3 keeps its heading in theme-reflection.md, which gives the order of its parts.
+    *(
+        ("analysis-reflection", name, "references/theme-reflection.md", heading)
+        for name, heading in [
+            ("theme-draft.md", "### Step T2:"),
+            (
+                "theme-draft.md",
+                "#### Before writing: results no answer above rests on",
+            ),
+            ("theme-ask.md", "#### Before writing: the question"),
+            ("theme-ask.md", "#### Before writing: the reply"),
+            ("theme-write.md", "#### Send the answers"),
+            ("theme-write.md", "### Step T4:"),
+            ("theme-present.md", "### Step T5:"),
+            ("theme-decide.md", "### Step T6:"),
+            ("theme-decide.md", "### Step T7:"),
+        ]
     ),
 ]
 

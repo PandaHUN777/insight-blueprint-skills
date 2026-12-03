@@ -23,9 +23,14 @@ from typing import Any, cast
 
 from pydantic import BaseModel
 
-from insight_blueprint.models.analysis_stage import SETTLED, AnalysisStage
+from insight_blueprint.models.analysis_stage import (
+    OFF_THE_WALK,
+    SETTLED,
+    AnalysisStage,
+)
 from insight_blueprint.models.common import THEME_ID_PATTERN
-from insight_blueprint.models.design import DesignStatus
+from insight_blueprint.models.design import AnalysisDesign, DesignStatus
+from insight_blueprint.models.proposal import RoundProposal
 from insight_blueprint.models.tree import (
     Answer,
     Progress,
@@ -36,6 +41,7 @@ from insight_blueprint.models.tree import (
 )
 from insight_blueprint.validate import validate_tree_schema
 from skills._shared._atomic import atomic_write_text
+from skills._shared.design_check import check_reading
 from skills._shared.design_io import (
     DEFAULT_BASE_DIR,
     designs_of_theme,
@@ -48,6 +54,10 @@ from skills._shared.design_io import (
 from skills._shared.design_note import DesignNote, note_anchor, render_note
 from skills._shared.design_note_read import load_design_note, render_design_note
 from skills._shared.handover import HandoverDesign, differing_rows, to_hand_over
+from skills._shared.strength_screen import (
+    confirmed_of,
+    screen_of,
+)
 from skills._shared.theme_report import (
     ReportDesign,
     ReportNode,
@@ -55,6 +65,8 @@ from skills._shared.theme_report import (
     render_report,
 )
 from skills._shared.tree_changes import (
+    AnalysedSince,
+    analysed_since,
     answer_changes,
     cited_above,
     statement_change,
@@ -65,8 +77,10 @@ from skills._shared.tree_check import (
     Violation,
     check_cited,
     current_cites,
+    designs_without_verdict,
     reported,
 )
+from skills._shared.tree_proposal import load_proposal
 from skills._shared.tree_render import (
     CheckFailed,
     DesignSummary,
@@ -188,6 +202,40 @@ def changes_of(tree: QuestionTree) -> dict[str, Any]:
     }
 
 
+def analysed_since_of(tree: QuestionTree, base_dir: Path) -> tuple[AnalysedSince, ...]:
+    """The undetermined statements of the subject whose question is analysed now.
+
+    Read with the journals and the stages of the designs, so the same answer
+    comes back raised once the analysis it waited for is done (US-7 AC 3).
+    """
+    current = tree.root().current_answer()
+    if current is None:
+        return ()
+    events, _ = cited_events(
+        (cite for statement in current.statements for cite in statement.cites),
+        base_dir,
+    )
+    _, stages = _designs_and_stages(
+        (d for node in tree.nodes for d in node.design_ids), base_dir
+    )
+    analysed = {
+        node_id
+        for node_id, word in tree.progress(stages).items()
+        if word is Progress.analyzed
+    }
+    questions = {
+        event_id: event.content
+        for event_id, event in events.items()
+        if event.type == "question"
+    }
+    return analysed_since(tree, questions, analysed)
+
+
+def analysed_since_as_json(tree: QuestionTree, base_dir: Path) -> list[dict[str, Any]]:
+    """``analysed_since_of`` as ``tree_io changes`` prints it."""
+    return [_as_json(found) for found in analysed_since_of(tree, base_dir)]
+
+
 def statement_changes_of(
     tree: QuestionTree, node_ids: Sequence[str]
 ) -> list[dict[str, Any]]:
@@ -203,11 +251,15 @@ def _as_json(entry: BaseModel) -> dict[str, Any]:
     return cast(dict[str, Any], _view_where_marked(entry.model_dump(mode="json")))
 
 
-def _view_where_marked(value: object) -> object:
-    """*value* with ``analyst_view`` left out of each statement it is false in.
+_UNMARKED = (("analyst_view", False), ("strength", None))
 
-    A statement is shown as the tree file holds it: the analyst's view only
-    where marked. Every other field stays, default or not.
+
+def _view_where_marked(value: object) -> object:
+    """*value* with the marks of a statement left out where it holds none.
+
+    A statement is shown as the tree file holds it: ``analyst_view`` only
+    where marked, ``strength`` only where chosen. Every other field stays,
+    default or not.
     """
     if isinstance(value, list):
         return [_view_where_marked(item) for item in value]
@@ -216,7 +268,7 @@ def _view_where_marked(value: object) -> object:
     return {
         key: _view_where_marked(item)
         for key, item in value.items()
-        if not (key == "analyst_view" and item is False)
+        if (key, item) not in _UNMARKED
     }
 
 
@@ -261,21 +313,64 @@ def _made_after(design_id: str, design: dict, decision_time: datetime | None) ->
         ) from None
 
 
+def _before_the_screen(
+    theme_id: str,
+    decisions: int,
+    unfinished: list[str],
+    no_analysis_yet: list[str],
+    made_since: list[str],
+    designs: Mapping[str, dict],
+    stages: Mapping[str, AnalysisStage],
+    base_dir: Path,
+) -> tuple[list[str], bool]:
+    """The analyses asked one by one before the strength screen, and whether it is shown now.
+
+    The screen is shown once every analysis the decision names has run, and
+    either one waits for its reflection or the proposal of this decision is
+    not confirmed yet; a round whose analyses were all stopped has no result
+    to write, and shows none (ADR-0078 9, 10). It waits while one is asked first.
+    """
+    waiting = [d for d in unfinished if stages[d] is AnalysisStage.awaiting_reflection]
+    ask_first = [d for d in waiting if _asked_first(d, designs[d], base_dir)]
+    if ask_first or no_analysis_yet or len(waiting) < len(unfinished):
+        return ask_first, False
+    if waiting:
+        return [], True
+    if all(stages[d] is AnalysisStage.stopped for d in made_since):
+        return [], False
+    proposal = load_proposal(theme_id, base_dir)
+    confirmed = proposal is not None and proposal.confirmed_for(decisions)
+    return [], not confirmed
+
+
+def _asked_first(design_id: str, design: dict, base_dir: Path) -> bool:
+    """Whether the ending of *design_id* is asked before the screen (ADR-0078 9).
+
+    A design that judges a hypothesis ends on a verdict, and a difference the
+    check of the computation found is the analyst's to answer.
+    """
+    if AnalysisDesign.model_validate(design).form().judges:
+        return True
+    check = check_reading(design_id, base_dir).check
+    return check is not None and bool(check.differences())
+
+
 def position(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> dict:
     """Where the walk of the theme stands, derived from the last decision. Writes nothing.
 
     The walk reads every node the last decision names: its ``node_id`` and the
     nodes handed over with it (ADR-0061 5). An analysis is unfinished until it
     is finished or stopped; a stopped one is never resumed, so it does not hold
-    the walk. ``state`` is a ``WalkState``:
+    the walk. Nor does one whose result is not used yet, though it is not over
+    (ADR-0080 5). ``state`` is a ``WalkState``:
 
     - ``no_tree`` / ``no_decision``: nothing names a node yet.
     - ``in_progress``: ``design_ids`` are the unfinished designs on the nodes.
       After a ``close`` only designs made since the close count: what the
       analyst left unfinished when closing stays closed.
     - ``concluded``: ``design_ids`` were made after the decision, every node
-      has one of them, and none is unfinished; the round still lacks its theme
-      reflection and its decision.
+      has one of them, and none is unfinished; the round still lacks its
+      decision, and its theme reflection while ``screen`` is true.
     - ``not_started``: none is unfinished, and ``undesigned_node_ids`` names
       the nodes with no design made on them since the decision. A finished
       analysis on another node waits: the round is reflected on as one.
@@ -289,7 +384,9 @@ def position(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> dict:
     ``closed_with_node_ids``, the nodes a ``close`` stopped beside its own
     (none for another decision);
     ``nodes``, for each of
-    them in that order, every design linked there with its analysis stage.
+    them in that order, every design linked there with its analysis stage;
+    ``ask_first``, the analyses asked how they end before the strength screen,
+    and ``screen``, whether the screen is shown now (ADR-0078 9, 10).
     """
     if not load_tree(theme_id, base_dir):
         return {"state": WalkState.no_tree}
@@ -307,12 +404,24 @@ def position(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> dict:
             d for d in design_ids if _made_after(d, designs[d], decision.created_at)
         ]
 
-    unfinished = [d for d in linked if stages[d] not in SETTLED]
+    unfinished = [d for d in linked if stages[d] not in OFF_THE_WALK]
     if closed:
         unfinished = later(unfinished)
     # A node handed over is not dropped for want of a design: the walk waits for
     # one on it. A close names where the walk stopped, so it waits for none.
     undesigned = [] if closed else [n.id for n in named if not later(n.design_ids)]
+    # A node that holds an analysis made before the decision is undesigned, yet the
+    # walk carries that analysis to its end first: only a node with nothing at work
+    # waits for a design before the screen.
+    no_analysis_yet = [
+        n.id
+        for n in named
+        if n.id in undesigned and not set(n.design_ids) & set(unfinished)
+    ]
+    ask_first, screen = _before_the_screen(
+        theme_id, len(tree.decisions), unfinished, no_analysis_yet, later(linked),
+        designs, stages, base_dir,
+    )  # fmt: skip
     if unfinished:
         state, design_ids = WalkState.in_progress, unfinished
     elif undesigned:
@@ -330,6 +439,8 @@ def position(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> dict:
         "design_ids": design_ids,
         "undesigned_node_ids": undesigned,
         "closed_with_node_ids": tree.closed_with(decision),
+        "ask_first": ask_first,
+        "screen": screen,
         "nodes": [
             {"node_id": node.id, "designs": _with_stages(node.design_ids, stages)}
             for node in named
@@ -383,7 +494,7 @@ def cited_events(
     return events, duplicated
 
 
-def _design_notes(theme_id: str, base_dir: Path) -> dict[str, DesignNote]:
+def design_notes_of(theme_id: str, base_dir: Path) -> dict[str, DesignNote]:
     """The note of every design of the theme, keyed by the id of its file name.
 
     One design that cannot be built stops the whole page.
@@ -405,7 +516,7 @@ def _note_of(design_id: str, base_dir: Path) -> DesignNote:
         ) from exc
 
 
-def _require_linked_designs_exist(tree: QuestionTree, designs: Iterable[str]) -> None:
+def require_linked_designs_exist(tree: QuestionTree, designs: Iterable[str]) -> None:
     """Progress is derived from linked designs, so each must exist."""
     known = set(designs)
     for node in tree.nodes:
@@ -414,8 +525,14 @@ def _require_linked_designs_exist(tree: QuestionTree, designs: Iterable[str]) ->
                 raise ValueError(f"design '{design_id}' not found")
 
 
-def render(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> dict[str, str]:
+def render(
+    theme_id: str, base_dir: Path = DEFAULT_BASE_DIR, *, upload: bool = False
+) -> dict[str, str]:
     """Write ``{theme_id}_tree.html`` from the canonical tree and return its path.
+
+    With *upload*, write ``{theme_id}_tree_upload.html`` instead: the page
+    ``/tree-upload`` sends, with nothing said to the customer or asked by them
+    (ADR-0081 7). The page of this machine is left as it is.
 
     The HTML is generated, never edited: the same tree, designs and journals give
     the same bytes. A linked design that no longer exists is an error (as in
@@ -429,13 +546,15 @@ def render(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> dict[str, str]:
     told which file to fix.
     """
     tree = load_tree_model(theme_id, base_dir)
-    design_notes = _design_notes(theme_id, base_dir)
-    _require_linked_designs_exist(tree, design_notes)
+    design_notes = design_notes_of(theme_id, base_dir)
+    require_linked_designs_exist(tree, design_notes)
     designs = {
         design_id: DesignSummary.of(note) for design_id, note in design_notes.items()
     }
+    proposal = load_proposal(theme_id, base_dir)
     # Every round is read, since the page shows the history of each answer, and
-    # so is every decision, since the page shows what each reason rests on.
+    # so is every decision, since the page shows what each reason rests on. The
+    # proposal of the round is read too: the strength screen shows what it cites.
     events, duplicated = cited_events(
         (
             *(
@@ -446,12 +565,13 @@ def render(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> dict[str, str]:
                 for cite in statement.cites
             ),
             *(cite for decision in tree.decisions for cite in decision.cites),
+            *proposal_cites(proposal),
         ),
         base_dir,
     )
     checked: list[Violation] | CheckFailed
     try:
-        checked = check_cited(tree, events, duplicated)
+        checked = check_cited(tree, events, duplicated, base_dir)
     except ValueError as exc:
         checked = CheckFailed(str(exc))
     html = render_tree_html(
@@ -462,14 +582,53 @@ def render(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> dict[str, str]:
         {d: render_note(n) for d, n in design_notes.items()},
         shared=frozenset(duplicated),
         handover=_handover_designs(tree, design_notes),
+        strength=screen_of(
+            tree,
+            proposal,
+            design_notes,
+            events,
+            designs_without_verdict(proposal.design_ids(), base_dir)
+            if proposal
+            else frozenset(),
+            analysed_by_text(tree, base_dir) if proposal else {},
+        ),
+        confirmed=confirmed_of(tree, proposal),
+        upload=upload,
     )
-    path = tree_path(theme_id, base_dir).with_suffix(".html")
+    page = tree_path(theme_id, base_dir)
+    path = (
+        page.with_name(f"{page.stem}_upload.html")
+        if upload
+        else page.with_suffix(".html")
+    )
     atomic_write_text(path, html)
     # A standalone page left from before the theme had a tree would be a
     # second, older reading surface. Removed only once the tree page is written.
     for design_id in design_notes:
         (Path(base_dir) / "notes" / f"{design_id}.html").unlink(missing_ok=True)
     return {"path": str(path)}
+
+
+def analysed_by_text(tree: QuestionTree, base_dir: Path) -> dict[str, tuple[str, ...]]:
+    """``analysed_since_of`` by the text of each statement, as the screen names them."""
+    return {
+        found.statement.text: found.node_ids
+        for found in analysed_since_of(tree, base_dir)
+    }
+
+
+def proposal_cites(proposal: RoundProposal | None) -> Iterator[str]:
+    """Every event a statement of *proposal* cites."""
+    if proposal is None:
+        return
+    for draft in proposal.answers:
+        for statement in draft.statements:
+            yield from statement.cites
+    for sentence in proposal.sentences:
+        for variant in sentence.variants:
+            for statement in variant.statements:
+                yield from statement.cites
+    yield from proposal.left_out
 
 
 def _handover_designs(
@@ -494,8 +653,8 @@ def handover(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> dict[str, Any]
     """
     tree = load_tree_model(theme_id, base_dir)
     # Read as render reads them, so the command and the page cannot disagree.
-    notes = _design_notes(theme_id, base_dir)
-    _require_linked_designs_exist(tree, notes)
+    notes = design_notes_of(theme_id, base_dir)
+    require_linked_designs_exist(tree, notes)
     designs = _handover_designs(tree, notes)
     return {
         "design_ids": [d.id for d in designs],
@@ -690,7 +849,7 @@ def report(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> dict[str, Any]:
     # Read once: a journal rewritten between the check and the report would
     # put a number the check never saw into the report.
     events, duplicated = cited_events(current_cites(tree), base_dir)
-    violations = check_cited(tree, events, duplicated)
+    violations = check_cited(tree, events, duplicated, base_dir)
     if violations:
         reasons.append(
             {
@@ -714,8 +873,9 @@ def report(theme_id: str, base_dir: Path = DEFAULT_BASE_DIR) -> dict[str, Any]:
         # A later round may have answered other nodes only, so the last round
         # does not say how old the answer to the root is.
         "root_answer_round": root_answer.round,
-        # By the stage, as position counts them: a stopped design has no
-        # conclusion to wait for, so the analyst reads it apart.
+        # By the stage: a stopped design has no conclusion to wait for, so the
+        # analyst reads it apart. One not used yet has none either and is not
+        # over, so it is listed here, though position does not wait for it.
         "unfinished_designs": [
             d.id for d in theme_report.designs if d.stage not in SETTLED
         ],

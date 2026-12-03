@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from insight_blueprint.models.analysis_stage import SETTLED, AnalysisStage
+from insight_blueprint.models.analysis_stage import OFF_THE_WALK, AnalysisStage
 from skills._shared import design_io, tree_io
 from tests.skills._auto import auto as _auto
 from tests.skills._auto import auto_all
@@ -23,7 +23,7 @@ from tests.skills._auto import auto_step as _step
 from tests.skills._auto import framing_section as _framing
 from tests.skills._auto import round_item as _round_item
 from tests.skills._markdown import section, table_row, table_rows, unwrap
-from tests.skills._reflection import reflection_section
+from tests.skills._reflection import before_writing
 from tests.skills._shown import (
     run_shown_commands,
     run_shown_line,
@@ -51,7 +51,6 @@ OWNED_GATES = {
     "framing ② first node": "`/analysis-framing` 4b",
     "framing ③ root revision": "`/analysis-framing` 4c",
     "framing ④ next node": "`/analysis-framing` 4d",
-    "theme reflection": "`/analysis-reflection {theme_id}` T3 + T7",
 }
 
 ROUND = [
@@ -122,18 +121,25 @@ class TestTheThemeIsTheEntry:
         for state in ("in_progress", "concluded"):
             assert "`node_ids`" in rows[f"`{state}`"], state
         assert "stopped" in rows["`in_progress`"]
+        # Epic 38 US-3 AC 3: nor does the walk wait for an analysis not used yet.
+        for state in ("in_progress", "concluded"):
+            assert "`not_used_yet`" in rows[f"`{state}`"], state
         assert "`undesigned_node_ids`" in rows["`not_started`"]
 
     def test_an_unfinished_design_is_entered_by_its_stage(self) -> None:
         """The stage is derived in one place (ADR-0061 6): the driver reads it, never its inputs."""
         locate = _step("### Step 1:")
         enter = {cells[0]: cells[-1] for cells in table_rows(locate)}
-        for stage in set(AnalysisStage) - SETTLED:
+        # A stage the walk does not wait for is never listed in `design_ids`.
+        for stage in set(AnalysisStage) - OFF_THE_WALK:
             assert enter[f"`{stage.value}`"] not in ("", "—"), stage
         # A design moved into the analysis with no result yet goes through premortem again.
         assert enter["`running`"] == "**premortem**"
         assert "**premortem**" in enter["`before_run`"]
-        assert enter["`awaiting_reflection`"] == "**reflection**"
+        # An exploration of the walk is not asked how it ends (ADR-0078 9).
+        assert enter["`awaiting_reflection`"].startswith(
+            "**reflection** when it is in `ask_first`"
+        )
         assert re.search(
             r"[Nn]ever work the stage out[^.]*status[^.]*journal", unwrap(locate)
         )
@@ -473,13 +479,13 @@ class TestTheDraftShownBeforeWritingStaysInsideTheGateOfTheReflection:
         )
 
     def test_the_reflection_asks_a_correction_inside_the_same_question(self) -> None:
-        offer = unwrap(
-            reflection_section("#### Before writing: results no answer above rests on")
+        offer = unwrap(before_writing())
+        assert (
+            "it is the same question going on, and nothing is written meanwhile"
+            in offer
         )
-        assert re.search(r"(?i)直した所 is the same question going on", offer)
-        assert re.search(r"(?i)add no second closing question of your own", offer)
 
     def test_the_round_copies_nothing_of_the_draft_the_step_shows(self) -> None:
         item = _round_item("theme reflection")
-        for copied in ("下書き", "直した所"):
+        for copied in ("下書き", "言える", "示唆まで"):
             assert copied not in item
